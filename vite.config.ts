@@ -8,6 +8,12 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'prompt',
+      includeAssets: [
+        'favicon.ico',
+        'favicon-16x16.png',
+        'favicon-32x32.png',
+        'apple-touch-icon.png',
+      ],
       workbox: {
         // Precache self-hosted fonts so the PWA works fully offline
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest,woff2}'],
@@ -18,10 +24,14 @@ export default defineConfig({
         start_url: '/',
         display: 'standalone',
         theme_color: '#0B0B0C',
-        background_color: '#F4F4F0',
+        // Matches the icon's own background (sampled from the master) so the
+        // launch screen blends into the artwork instead of flashing.
+        background_color: '#010101',
         icons: [
-          { src: '/pwa-192.png', sizes: '192x192', type: 'image/png' },
-          { src: '/pwa-512.png', sizes: '512x512', type: 'image/png' },
+          { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/pwa-maskable-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
+          { src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
     }),
