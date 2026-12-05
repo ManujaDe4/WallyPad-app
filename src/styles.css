@@ -780,3 +780,233 @@ button.danger { background: var(--coral); color: #fff; border-color: transparent
 @media (min-width: 481px) {
     .app-shell { box-shadow: 0 0 0 1px var(--border); min-height: 100vh; }
 }
+/* ==========================================================
+   AUTH SCREEN — fixed, single-viewport, never scrolls
+   Appended after the redesigned auth rules above; same visual
+   language, only the geometry and the new states are added.
+   ========================================================== */
+
+html.auth-locked,
+html.auth-locked body {
+    overflow: hidden;
+    height: 100%;
+    overscroll-behavior: none;
+}
+
+.auth-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    width: 100%;
+    max-width: none;
+    height: 100vh;
+    height: 100dvh;
+    height: var(--auth-vh, 100dvh);
+    min-height: 0;
+    margin: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    align-items: center;
+    justify-content: center;
+    /* The black canvas now covers the whole viewport, edge to edge. */
+    background: #0B0B0C;
+    padding-top: calc(env(safe-area-inset-top) + clamp(0.35rem, 2.2svh, 2rem));
+    padding-bottom: calc(env(safe-area-inset-bottom) + clamp(0.35rem, 2.2svh, 2rem));
+    padding-left: calc(env(safe-area-inset-left) + 1.25rem);
+    padding-right: calc(env(safe-area-inset-right) + 1.25rem);
+}
+
+/* Content stays in a 480px column even though the canvas is full-bleed.
+   No flex shrinking: the card must keep its real height, otherwise flexbox
+   compresses it on short viewports and the form overflows its white surface. */
+.auth-screen > * {
+    width: 100%;
+    max-width: 480px;
+    flex: 0 0 auto;
+}
+
+/* --- Fit one screen by scaling, not scrolling --- */
+
+.auth-hero { margin-bottom: clamp(0.6rem, 2.6svh, 2rem); }
+
+.auth-line-1 { font-size: clamp(1.45rem, min(13vw, 6.2svh), 4.2rem); }
+
+.auth-line-2 { font-size: clamp(1.8rem, min(17vw, 7.8svh), 5.5rem); }
+
+.auth-headline { margin: 0 0 clamp(0.4rem, 1.6svh, 1rem); }
+
+.auth-sub {
+    font-size: clamp(0.76rem, 2.6vw, 0.95rem);
+    line-height: 1.35;
+}
+
+.auth-mode-toggle { margin-bottom: clamp(0.5rem, 2svh, 1.5rem); }
+
+.auth-form-card { padding: clamp(0.85rem, 2.6svh, 1.5rem) clamp(0.9rem, 3.5vw, 1.25rem); }
+
+.auth-form-card .form-group { margin-bottom: clamp(0.4rem, 1.3svh, 0.9rem); }
+
+/* The card is a flex column so the reserved space (Sign In has no Full Name
+   field) collects above the message slot: the submit button keeps its position
+   in both modes. */
+.auth-form-card {
+    display: flex;
+    flex-direction: column;
+}
+
+.auth-form-card > form,
+.auth-form-card > .auth-confirm {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.auth-form-card .auth-message-slot { margin-top: auto; }
+
+/* A message can never push the form: the slot is a fixed height. */
+.auth-message-slot {
+    display: flex;
+    align-items: center;
+    height: clamp(2.1rem, 6svh, 3.2rem);
+    margin-bottom: 0.35rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.auth-message-slot:empty { display: block; }
+
+.auth-message-slot .auth-message-card {
+    margin-bottom: 0;
+    width: 100%;
+    font-size: 0.8rem;
+    line-height: 1.35;
+    padding: 0.6rem 0.8rem;
+}
+
+/* --- Confirmation panel --- */
+
+.auth-confirm {
+    display: flex;
+    flex-direction: column;
+    outline: none;
+}
+
+.auth-confirm-label {
+    margin: 0;
+    font-family: var(--font-body);
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.auth-confirm-email {
+    margin: 0.25rem 0 0.6rem;
+    font-family: var(--font-body);
+    font-size: 1rem;
+    font-weight: 800;
+    line-height: 1.3;
+    color: var(--text);
+    overflow-wrap: anywhere;
+}
+
+.auth-confirm-hint {
+    margin: 0 0 0.6rem;
+    font-family: var(--font-body);
+    font-size: 0.84rem;
+    line-height: 1.45;
+    color: var(--muted);
+}
+
+.auth-secondary-btn {
+    width: 100%;
+    min-height: 48px;
+    margin-top: 0.6rem;
+    border: 1.5px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text);
+    font-family: var(--font-body);
+    font-size: 0.9rem;
+    font-weight: 700;
+}
+
+/* --- Short viewports: tighten, then shrink, then hide only the subtitle --- */
+
+@media (max-height: 700px) {
+    .auth-line-1 { font-size: clamp(1.35rem, min(12vw, 5.8svh), 3rem); }
+    .auth-line-2 { font-size: clamp(1.7rem, min(15vw, 7.2svh), 3.8rem); }
+    .auth-form-card { padding: 0.9rem 1rem; }
+}
+
+@media (max-height: 600px) {
+    .auth-hero { margin-bottom: 0.5rem; }
+    .auth-mode-toggle { margin-bottom: 0.5rem; }
+    .auth-message-slot { height: clamp(1.9rem, 5.5svh, 2.4rem); }
+}
+
+@media (max-height: 620px) {
+    .auth-sub { display: none; }
+    .auth-form-card { padding: 0.75rem 0.9rem; }
+    .auth-form-card .form-group { margin-bottom: 0.35rem; }
+    .auth-message-slot { height: 2rem; }
+}
+
+@media (max-height: 520px) {
+    .auth-line-2 { font-size: clamp(1.5rem, min(13vw, 6.4svh), 2.4rem); }
+    .auth-form-card .form-group label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+    .auth-form-card .form-group { gap: 0; }
+}
+
+@media (max-height: 400px) {
+    .auth-hero { display: none; }
+    .auth-form-card { padding: 0.55rem 0.7rem; }
+    .auth-message-slot { height: 1.6rem; }
+    .auth-submit-btn { min-height: 48px; }
+}
+
+/* --- Soft keyboard open (visualViewport height collapses) --- */
+
+.auth-screen[data-compact='true'] .auth-sub { display: none; }
+.auth-screen[data-compact='true'] .auth-hero { margin-bottom: 0.4rem; }
+.auth-screen[data-compact='true'] .auth-line-1 { font-size: 1.3rem; }
+.auth-screen[data-compact='true'] .auth-line-2 { font-size: 1.6rem; }
+.auth-screen[data-compact='true'] .auth-mode-toggle { margin-bottom: 0.4rem; }
+.auth-screen[data-compact='true'] .auth-form-card { padding: 0.7rem 0.8rem; }
+.auth-screen[data-compact='true'] .auth-form-card .form-group { margin-bottom: 0.3rem; }
+.auth-screen[data-compact='true'] .auth-form-card .form-group label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+.auth-screen[data-compact='true'] .auth-message-slot { height: 1.6rem; }
+.auth-screen[data-compact='true'] .auth-submit-btn { min-height: 52px; }
+.auth-screen[data-compact='true'] .auth-confirm-hint { display: none; }
+
+.auth-screen[data-tight='true'] .auth-hero { display: none; }
+.auth-screen[data-tight='true'] .auth-form-card { padding: 0.45rem 0.65rem; }
+.auth-screen[data-tight='true'] .auth-form-card .form-group { margin-bottom: 0.2rem; }
+.auth-screen[data-tight='true'] .auth-message-slot { height: 1.3rem; }
+.auth-screen[data-tight='true'] .auth-submit-btn { min-height: 46px; }
+
+/* The headline copy wraps differently in each mode ("YOUR ACCOUNT." takes two
+   lines, "BACK." one). Reserving the second line keeps the hero, the toggle and
+   the card in exactly the same place when switching. */
+.auth-line-2 { min-height: 1.9em; }
+
