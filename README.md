@@ -32,6 +32,8 @@ expenses totaling LKR 5,100.00.
 
 ## Key Features
 
+- Start as a guest with just a name: no email, password or sign-up. Several
+  people can keep separate guest profiles on one device.
 - Create and manage a household profile and its members.
 - Record household expenses and assign who paid.
 - Split a bill equally or enter custom shares that must exactly match the
@@ -106,6 +108,24 @@ including HTML, CSS, JavaScript, and icons, so an already-loaded app can reload
 offline. The Service Worker cache does not replace or contain the household
 ledger.
 
+### Guest Profiles
+
+WallyPad has no sign-in. On first launch the user enters a name and becomes a
+guest profile stored only on that device. The profile list lives in
+`localStorage` (`wallypad_profiles`, with the open profile in
+`wallypad_active_profile`), and each profile has its own IndexedDB database, so
+profiles never see each other's Spaces. The first profile created on a device
+adopts the original `wallypad-db` database, which keeps any data saved before
+guest profiles existed; every later profile gets `wallypad-db--<profile id>`,
+and the original name is never reused after that profile is deleted. A new
+profile starts with an empty household in which the guest is the only member
+and the admin.
+
+Settings has **Switch profile** (keeps the data) and **Delete this profile**
+(permanently deletes that profile's database on this device). Clearing site
+data or uninstalling the app deletes every profile, so use exports or a shared
+room to keep a copy elsewhere.
+
 ### Optional Supabase Room Sync
 
 Set `VITE_SUPABASE_URL` and either `VITE_SUPABASE_PUBLISHABLE_KEY` (recommended
@@ -132,8 +152,9 @@ only with people you intend to give access to.
 
 ## Known V1 Limitations
 
-- Spaces remain local to each browser profile unless the optional Supabase room
-  sync is enabled. There is no user login or account-based identity.
+- Guest profiles and their Spaces stay on one browser on one device unless the
+  optional Supabase room sync is enabled. There is no user login, account
+  recovery or password protection between guest profiles on a shared device.
 - Moving a Space between devices or different site origins requires manually
   exporting and importing its JSON backup when cloud room sync is not enabled.
 - Local browser storage is not encrypted. Exported JSON backups contain

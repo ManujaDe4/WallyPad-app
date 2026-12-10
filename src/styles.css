@@ -1010,3 +1010,74 @@ html.auth-locked body {
    the card in exactly the same place when switching. */
 .auth-line-2 { min-height: 1.9em; }
 
+
+/* ==========================================================
+   GUEST PROFILES — profile picker on the auth canvas
+   ========================================================== */
+
+.guest-picker { display: flex; flex-direction: column; min-height: 0; }
+
+/* The list scrolls inside the card, so the page itself never scrolls. */
+.guest-list {
+    display: grid;
+    gap: 0.55rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    max-height: min(42svh, 320px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.guest-option {
+    width: 100%;
+    min-height: 60px;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.5rem 0.55rem 0.5rem 0.6rem;
+    border: 0;
+    border-radius: 24px;
+    background: var(--surface-soft);
+    color: var(--text);
+    text-align: left;
+    font-size: 1rem;
+    font-weight: 800;
+}
+
+.guest-option-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.guest-option-arrow {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: #0B0B0C;
+    color: var(--lime);
+}
+
+.guest-note {
+    margin: 0.7rem 0 0;
+    font-size: 0.76rem;
+    line-height: 1.4;
+    color: var(--muted);
+    text-align: center;
+}
+
+@media (max-height: 620px) {
+    .guest-list { max-height: 34svh; }
+    .guest-note { display: none; }
+}
+
+.auth-screen[data-compact='true'] .guest-note { display: none; }
+
+/* Every guest headline fits on one line, so no second line is reserved. */
+.guest-screen .auth-line-2 { min-height: 0; }

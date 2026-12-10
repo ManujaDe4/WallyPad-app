@@ -13,10 +13,10 @@ import {
 type Props = {
   household: Household;
   profileName: string;
-  profileEmail: string;
   theme: 'light' | 'dark';
   setTheme: (theme: 'light' | 'dark') => void;
-  onSignOut: () => Promise<void>;
+  onSwitchProfile: () => void;
+  onDeleteProfile: () => Promise<void>;
   onUpdateHousehold: (next: Household) => Promise<boolean>;
   onLoadDemo: () => Promise<boolean>;
   onResetEmpty: () => Promise<boolean>;
@@ -41,10 +41,10 @@ function getBudgetInputs(household: Household): Record<string, string> {
 export default function HouseholdSettings({
   household,
   profileName,
-  profileEmail,
   theme,
   setTheme,
-  onSignOut,
+  onSwitchProfile,
+  onDeleteProfile,
   onUpdateHousehold,
   onLoadDemo,
   onResetEmpty,
@@ -71,7 +71,8 @@ export default function HouseholdSettings({
   const [budgetError, setBudgetError] = useState('');
   const [reportError, setReportError] = useState('');
   const [profileError, setProfileError] = useState('');
-  const [isSigningOut, setIsSigningOut] = useState(false);
+  const [isDeletingProfile, setIsDeletingProfile] = useState(false);
+  const [confirmDeleteProfile, setConfirmDeleteProfile] = useState(false);
   const [pendingReplacement, setPendingReplacement] =
     useState<ReplacementAction | null>(null);
   const [budgetInputs, setBudgetInputs] = useState<Record<string, string>>(
@@ -87,17 +88,16 @@ export default function HouseholdSettings({
   const myMemberId = getLocalMemberId(household.id);
   const isAdmin = household.adminId === undefined || myMemberId === household.adminId;
 
-  const handleSignOut = async () => {
+  const handleDeleteProfile = async () => {
     setProfileError('');
-    setIsSigningOut(true);
+    setIsDeletingProfile(true);
     try {
-      await onSignOut();
+      await onDeleteProfile();
     } catch (error) {
       setProfileError(
-        error instanceof Error ? error.message : 'Could not log out.',
+        error instanceof Error ? error.message : 'Could not delete this profile.',
       );
-    } finally {
-      setIsSigningOut(false);
+      setIsDeletingProfile(false);
     }
   };
 
@@ -370,7 +370,7 @@ export default function HouseholdSettings({
         </div>
         <div>
           <h2>{profileName}</h2>
-          <p className="tx-sub">{profileEmail}</p>
+          <p className="tx-sub">Guest profile, saved on this device</p>
         </div>
       </section>
 
@@ -849,21 +849,66 @@ export default function HouseholdSettings({
         </section>
       )}
 
-      <section className="card">
-        <h2>Account</h2>
+      <section className="card" aria-labelledby="profile-account-title">
+        <h2 id="profile-account-title">Profile</h2>
+        <p className="tx-sub">
+          Everything in this profile is saved only in this browser on this device.
+          Clearing site data, or uninstalling the app, deletes it. Use Export
+          Reports or a shared room to keep a copy elsewhere.
+        </p>
         {profileError && (
           <p className="amount-neg" role="alert">
             {profileError}
           </p>
         )}
-        <button
-          type="button"
-          className="ghost"
-          disabled={isSigningOut}
-          onClick={() => void handleSignOut()}
-        >
-          {isSigningOut ? 'Logging Out…' : 'Log Out'}
-        </button>
+        <div className="export-actions">
+          <button
+            type="button"
+            className="ghost"
+            disabled={isDeletingProfile}
+            onClick={onSwitchProfile}
+          >
+            Switch profile
+          </button>
+          {!confirmDeleteProfile && (
+            <button
+              type="button"
+              className="ghost amount-neg"
+              disabled={isDeletingProfile}
+              onClick={() => {
+                setProfileError('');
+                setConfirmDeleteProfile(true);
+              }}
+            >
+              Delete this profile
+            </button>
+          )}
+        </div>
+        {confirmDeleteProfile && (
+          <div role="alertdialog" aria-labelledby="delete-profile-warning">
+            <p className="amount-neg" id="delete-profile-warning">
+              Delete {profileName} and all of its Spaces, bills and lists from this
+              device? This cannot be undone. Shared rooms keep their own copy.
+            </p>
+            <div className="export-actions">
+              <button
+                type="button"
+                className="primary"
+                disabled={isDeletingProfile}
+                onClick={() => void handleDeleteProfile()}
+              >
+                {isDeletingProfile ? 'Deleting…' : 'Yes, delete profile'}
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingProfile}
+                onClick={() => setConfirmDeleteProfile(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

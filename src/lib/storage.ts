@@ -20,20 +20,89 @@ interface WallyPadDatabase extends DBSchema {
 const LEGACY_DATABASE_NAME = 'roomsplit-db';
 const LEGACY_MIGRATION_KEY = '__legacyDatabaseMigrated';
 
-const database = openDB<WallyPadDatabase>('wallypad-db', 2, {
-  upgrade(db) {
-    if (!db.objectStoreNames.contains('appState')) {
-      db.createObjectStore('appState');
-    }
-    if (!db.objectStoreNames.contains('spaces')) db.createObjectStore('spaces');
-    if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings');
-  },
-});
+/** The original database. The first guest profile on a device keeps using it. */
+export const DEFAULT_DATABASE_NAME = 'wallypad-db';
+const DATABASE_NAME_PATTERN = /^wallypad-db(--[A-Za-z0-9-]{1,64})?$/;
 
-const databaseWithLegacyMigration = database.then(async (db) => {
-  await migrateLegacyDatabase(db);
-  return db;
-});
+let activeDatabaseName = DEFAULT_DATABASE_NAME;
+const connections = new Map<string, Promise<IDBPDatabase<WallyPadDatabase>>>();
+
+function openWallyPadDatabase(name: string): Promise<IDBPDatabase<WallyPadDatabase>> {
+  let opened: IDBPDatabase<WallyPadDatabase> | undefined;
+  const forget = () => {
+    if (connections.get(name) === promise) connections.delete(name);
+  };
+  const promise = openDB<WallyPadDatabase>(name, 2, {
+    upgrade(db) {
+      if (!db.objectStoreNames.contains('appState')) {
+        db.createObjectStore('appState');
+      }
+      if (!db.objectStoreNames.contains('spaces')) db.createObjectStore('spaces');
+      if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings');
+    },
+    // Another tab wants to delete or upgrade this database: let it.
+    blocking() {
+      opened?.close();
+      forget();
+    },
+    terminated() {
+      forget();
+    },
+  }).then(async (db) => {
+    opened = db;
+    // Only the original database can hold data from the old RoomSplit app.
+    if (name === DEFAULT_DATABASE_NAME) await migrateLegacyDatabase(db);
+    return db;
+  });
+  promise.catch(forget);
+  return promise;
+}
+
+function getDatabase(): Promise<IDBPDatabase<WallyPadDatabase>> {
+  const name = activeDatabaseName;
+  let connection = connections.get(name);
+  if (!connection) {
+    connection = openWallyPadDatabase(name);
+    connections.set(name, connection);
+  }
+  return connection;
+}
+
+/** Points every storage call at one guest profile's database. */
+export function selectDatabase(name: string): void {
+  if (!DATABASE_NAME_PATTERN.test(name)) {
+    throw new Error('This profile has an invalid storage name.');
+  }
+  activeDatabaseName = name;
+}
+
+/** Closes and permanently deletes one profile's database. */
+export async function deleteDatabase(name: string): Promise<void> {
+  if (!DATABASE_NAME_PATTERN.test(name)) {
+    throw new Error('This profile has an invalid storage name.');
+  }
+  const connection = connections.get(name);
+  connections.delete(name);
+  if (connection) {
+    try {
+      (await connection).close();
+    } catch {
+      // The connection never opened, so there is nothing to close.
+    }
+  }
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(name);
+    request.onsuccess = () => resolve();
+    request.onerror = () => {
+      reject(request.error ?? new Error('Could not delete this profile\'s data.'));
+    };
+    request.onblocked = () => {
+      reject(new Error(
+        'WallyPad is open in another tab or window. Close it there, then try again.',
+      ));
+    };
+  });
+}
 
 async function hasLegacyDatabase(): Promise<boolean> {
   if (typeof indexedDB.databases === 'function') {
@@ -96,7 +165,7 @@ async function migrateLegacyDatabase(
 }
 
 export async function loadHousehold(): Promise<Household | null> {
-  const db = await databaseWithLegacyMigration;
+  const db = await getDatabase();
   const activeId = await db.get('settings', 'activeSpaceId');
   if (activeId) {
     const activeSpace = await db.get('spaces', activeId);
@@ -106,7 +175,7 @@ export async function loadHousehold(): Promise<Household | null> {
 }
 
 export async function saveHousehold(household: Household): Promise<void> {
-  const db = await databaseWithLegacyMigration;
+  const db = await getDatabase();
   const transaction = db.transaction(['appState', 'spaces', 'settings'], 'readwrite');
   await transaction.objectStore('appState').put(household, 'current');
   const activeId = await transaction.objectStore('settings').get('activeSpaceId');
@@ -123,7 +192,7 @@ export async function saveHousehold(household: Household): Promise<void> {
 }
 
 export async function loadSpacesIndex(): Promise<Space[]> {
-  const db = await databaseWithLegacyMigration;
+  const db = await getDatabase();
   const spaces = await db.getAll('spaces');
   if (spaces.length) {
     const activeId = await db.get('settings', 'activeSpaceId');
@@ -151,12 +220,12 @@ export async function loadSpacesIndex(): Promise<Space[]> {
 }
 
 export async function loadActiveSpaceId(): Promise<string | null> {
-  const db = await databaseWithLegacyMigration;
+  const db = await getDatabase();
   return (await db.get('settings', 'activeSpaceId')) ?? null;
 }
 
 export async function loadLocalIdentity(): Promise<LocalIdentity | null> {
-  const db = await databaseWithLegacyMigration;
+  const db = await getDatabase();
   const stored = await db.get('settings', 'localIdentity');
   if (!stored) return null;
   let value: unknown;
@@ -176,14 +245,14 @@ export async function loadLocalIdentity(): Promise<LocalIdentity | null> {
 }
 
 export async function saveLocalIdentity(identity: LocalIdentity): Promise<void> {
-  const db = await databaseWithLegacyMigration;
+  const db = await getDatabase();
   await db.put('settings', JSON.stringify(identity), 'localIdentity');
 }
 
 export async function saveSpace(
   space: Pick<Space, 'id' | 'name' | 'accent'> & { household?: Household },
 ): Promise<Space> {
-  const db = await databaseWithLegacyMigration;
+  const db = await getDatabase();
   const previous = await db.get('spaces', space.id);
   const household = space.household ?? previous?.household ?? {
     id: space.id,
@@ -210,7 +279,7 @@ export async function saveSpace(
 }
 
 export async function deleteSpace(spaceId: string): Promise<void> {
-  const db = await databaseWithLegacyMigration;
+  const db = await getDatabase();
   const transaction = db.transaction(['spaces', 'settings', 'appState'], 'readwrite');
   await transaction.objectStore('spaces').delete(spaceId);
   const activeId = await transaction.objectStore('settings').get('activeSpaceId');
@@ -229,7 +298,7 @@ export async function deleteSpace(spaceId: string): Promise<void> {
 }
 
 export async function setActiveSpaceId(spaceId: string): Promise<void> {
-  const db = await databaseWithLegacyMigration;
+  const db = await getDatabase();
   const space = await db.get('spaces', spaceId);
   if (!space) throw new Error('The selected Space could not be found.');
   const transaction = db.transaction(['settings', 'appState'], 'readwrite');
@@ -239,7 +308,7 @@ export async function setActiveSpaceId(spaceId: string): Promise<void> {
 }
 
 export async function updateSpaceAccent(spaceId: string, accent: SpaceAccent): Promise<void> {
-  const db = await databaseWithLegacyMigration;
+  const db = await getDatabase();
   const space = await db.get('spaces', spaceId);
   if (!space) throw new Error('The selected Space could not be found.');
   await db.put('spaces', {
