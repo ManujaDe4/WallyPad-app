@@ -9,6 +9,8 @@ export type GuestProfile = {
   name: string;
   createdAt: string;
   databaseName: string;
+  /** A picked avatar id (see lib/avatars). Older profiles have none. */
+  avatar?: string;
 };
 
 export const MAX_PROFILE_NAME_LENGTH = 40;
@@ -52,7 +54,8 @@ function isGuestProfile(value: unknown): value is GuestProfile {
     'name' in value && typeof value.name === 'string' && value.name.trim() !== '' &&
     'createdAt' in value && typeof value.createdAt === 'string' &&
     'databaseName' in value && typeof value.databaseName === 'string' &&
-    value.databaseName.startsWith(DEFAULT_DATABASE_NAME)
+    value.databaseName.startsWith(DEFAULT_DATABASE_NAME) &&
+    (!('avatar' in value) || value.avatar === undefined || typeof value.avatar === 'string')
   );
 }
 
@@ -90,7 +93,7 @@ export function validateProfileName(rawName: string, ignoreId?: string): string 
   return taken ? 'A profile with that name already exists on this device.' : '';
 }
 
-export function createProfile(rawName: string): GuestProfile {
+export function createProfile(rawName: string, avatar?: string): GuestProfile {
   const problem = validateProfileName(rawName);
   if (problem) throw new Error(problem);
   // The very first profile on a device adopts the existing database, so data
@@ -103,6 +106,7 @@ export function createProfile(rawName: string): GuestProfile {
     name: rawName.trim(),
     createdAt: new Date().toISOString(),
     databaseName: isFirstEver ? DEFAULT_DATABASE_NAME : `${DEFAULT_DATABASE_NAME}--${id}`,
+    ...(avatar ? { avatar } : {}),
   };
   saveProfiles([...listProfiles(), profile]);
   return profile;

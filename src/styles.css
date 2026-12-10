@@ -1081,3 +1081,128 @@ html.auth-locked body {
 
 /* Every guest headline fits on one line, so no second line is reserved. */
 .guest-screen .auth-line-2 { min-height: 0; }
+
+/* Guest form: no profile mode switch here, so the error slot no longer
+   reserves an empty band between the name field and the button. It opens
+   only when there is a message, and the message rises in. */
+.guest-screen.auth-screen .auth-message-slot { height: auto; margin: 0; overflow: visible; }
+.guest-screen.auth-screen .auth-message-slot:not(:empty) { margin: 0.15rem 0 0.4rem; }
+.guest-screen .auth-message-card { animation: rise var(--dur-2) var(--ease-out) both; }
+
+/* ==========================================================
+   SPACING & MOTION POLISH — shared rhythm inside cards and lists
+   ========================================================== */
+
+/* Loading / storage-error card sits in the shell, which has no side padding. */
+.state-card { margin: 0.5rem 1rem 1rem; }
+
+/* Settings: avatar next to the name, not pushed to opposite edges. */
+.settings-profile { display: flex; align-items: center; gap: 0.9rem; }
+.settings-profile h2 { margin-bottom: 0.15rem; overflow-wrap: anywhere; }
+
+/* Segmented controls inside cards get room from the text above and the
+   field below. */
+.card .segmented { margin: 0.9rem 0; }
+.card .segmented:last-child { margin-bottom: 0; }
+
+/* A short description that is followed by controls needs a gap before them. */
+.card > p.tx-sub:not(:last-child) { margin-bottom: 0.9rem; }
+.card h2 .tx-sub { font-family: var(--font-body); font-size: 0.8rem; font-weight: 600; text-transform: none; letter-spacing: 0; vertical-align: middle; }
+
+/* Status and error lines under a button or button row. */
+.card p[role='alert'], .card p[role='status'], .stack > p[role='alert'] { margin-top: 0.75rem; }
+.stack > p[role='alert'] { margin-bottom: 0.75rem; }
+
+/* Confirmation panels that open under a row of buttons. */
+.export-actions + .card, .export-actions + [role='alertdialog'] { margin-top: 0.9rem; }
+[role='alertdialog'] > p { margin-bottom: 0.25rem; }
+
+/* Lists and empty states keep a gap before whatever section follows them. */
+.tx-list, .empty-state { margin-bottom: 1rem; }
+.dark-sheet .tx-list:last-child { margin-bottom: 0; }
+
+/* Last field row in a card should not add extra space above the card edge. */
+.card > .row-between:last-child > .form-group { margin-bottom: 0; }
+.card > .row-between > .form-group { min-width: 0; }
+
+/* Narrow selects (two per row) keep their text readable. */
+select { padding-inline: 1rem 0.6rem; text-overflow: ellipsis; }
+
+/* Fieldsets default to min-width: min-content, which pushed the participant
+   chips out of the expense card. Let them shrink and let the chips wrap. */
+fieldset { min-width: 0; margin-inline: 0; }
+fieldset legend { padding: 0 0.4rem; font-weight: 700; font-size: 0.82rem; }
+fieldset .row-between { flex-wrap: wrap; justify-content: flex-start; gap: 0.5rem; }
+.participant-chip { gap: 0.45rem; }
+details.card > summary { cursor: pointer; font-weight: 700; }
+details.card[open] > summary { margin-bottom: 0.9rem; }
+
+/* Row actions: amount, badge and buttons stack on the right instead of
+   colliding on one line. Rows whose right side is only buttons stay inline. */
+.tx-right { display: flex; flex-direction: column; align-items: flex-end; gap: 0.35rem; }
+.tx-right:has(> button) { flex-direction: row; align-items: center; gap: 0.4rem; }
+.tx-right > button { min-height: 40px; padding: 0.4rem 0.9rem; }
+
+/* Bill rows carry an amount, a split badge and Edit/Delete: give the details
+   the full width and put the amount and actions on their own footer line. */
+.tx-row:has(> .tx-right > .export-actions) { flex-wrap: wrap; row-gap: 0.7rem; }
+.tx-row:has(> .tx-right > .export-actions) > .tx-left { flex: 1 1 100%; }
+.tx-row:has(> .tx-right > .export-actions) > .tx-right {
+    flex: 1 1 100%; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 0.5rem;
+    padding-top: 0.7rem; border-top: 1px solid var(--border);
+}
+.tx-right .export-actions { margin: 0 0 0 auto; flex-wrap: nowrap; gap: 0.4rem; }
+.tx-right .export-actions button { min-height: 40px; padding: 0.4rem 0.9rem; }
+
+/* Bars hold their final width through `backwards` instead of `both`, so a
+   later width change (e.g. switching Month/Week) animates through the
+   transition instead of jumping while the finished animation pins it. */
+.hero-budget-fill, .budget-track > span, .progress-fill { animation-fill-mode: backwards; }
+
+/* ==========================================================
+   AVATARS — illustrated picks (Notionists via DiceBear, CC0)
+   ========================================================== */
+.has-avatar-img { overflow: hidden; padding: 0; background: var(--surface-soft); }
+.has-avatar-img > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.avatar-lg { width: 56px; height: 56px; font-size: 1.5rem; }
+.account-icon.has-avatar-img { box-shadow: 0 0 0 2px var(--sky); }
+.account-icon.pos.has-avatar-img { box-shadow: 0 0 0 2px var(--lime); }
+.account-icon.neg.has-avatar-img { box-shadow: 0 0 0 2px var(--coral); }
+
+.avatar-picker { margin: 0 0 0.9rem; padding: 0; border: 0; min-width: 0; }
+.avatar-picker legend { padding: 0; margin-bottom: 0.5rem; font-weight: 700; font-size: 0.82rem; color: var(--text); }
+.avatar-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0.5rem; }
+.avatar-option {
+    width: 100%; min-width: 0; min-height: 0; aspect-ratio: 1; padding: 0;
+    border: 0; border-radius: 50%; overflow: hidden; background: var(--surface-soft);
+    transition: transform var(--dur-2) var(--ease-spring), box-shadow var(--dur-2) ease;
+}
+.avatar-option img { display: block; width: 100%; height: 100%; pointer-events: none; }
+.avatar-option.selected { transform: scale(1.06); box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--text); }
+.avatar-option:active:not(:disabled) { transform: scale(0.94); }
+
+/* On the fixed guest screen the picker is one swipeable row, so it never
+   pushes the form past the bottom of the screen. */
+.guest-screen .avatar-grid {
+    display: flex; gap: 0.55rem; overflow-x: auto; overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity; padding: 10px; margin: -10px; scroll-padding-inline: 10px;
+}
+.guest-screen .avatar-option { flex: 0 0 48px; width: 48px; height: 48px; scroll-snap-align: start; }
+.auth-screen[data-tight='true'] .avatar-picker legend,
+.auth-screen[data-compact='true'] .avatar-picker legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-height: 620px) {
+    .guest-screen .avatar-picker { margin-bottom: 0.4rem; }
+    .guest-screen .avatar-option { flex-basis: 42px; width: 42px; height: 42px; }
+}
+
+/* Live "who spent what" notice, above the dock */
+.wallet-toast-region { position: fixed; left: 1rem; right: 1rem; z-index: 45; bottom: calc(96px + env(safe-area-inset-bottom)); max-width: 448px; margin-inline: auto; pointer-events: none; }
+.wallet-toast {
+    width: 100%; min-height: 0; display: block; pointer-events: auto;
+    padding: 0.85rem 1.1rem; border: 0; border-radius: var(--radius-md);
+    background: var(--ink); color: #fff; text-align: left;
+    font-size: 0.86rem; font-weight: 600; line-height: 1.4;
+    box-shadow: var(--shadow-dock);
+    animation: rise var(--dur-3) var(--ease-out) both;
+}
+[data-theme='dark'] .wallet-toast { background: #2A2A2E; }

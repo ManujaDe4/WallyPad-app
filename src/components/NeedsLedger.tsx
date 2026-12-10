@@ -137,7 +137,7 @@ export default function NeedsLedger({
           <p className="money">{formatMoney(monthlySpendCents)}</p>
         </div>
         <span className="tx-avatar" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" width={22} height={22}>
             <path d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2v-12.5a2 2 0 0 1 2-2Z" />
             <path d="M14 3.75v4h4M8.5 12h7M8.5 15.5h7" />
           </svg>
@@ -186,7 +186,7 @@ export default function NeedsLedger({
                   onClick={() => item.isChecked ? void handleUncheck(item) : openPriceEntry(item)}
                 >
                   {item.isChecked && (
-                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <path d="m4.5 10 3.5 3.5 7.5-7.5" />
                     </svg>
                   )}

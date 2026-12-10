@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { useRegisterSW } from 'virtual:pwa-register/react';
-import type { Household, LocalIdentity, Member, Space, SpaceAccent } from './types';
+import type { Expense, Household, LocalIdentity, Member, Space, SpaceAccent } from './types';
 import GuestScreen from './components/GuestScreen';
 import HouseholdSettings from './components/HouseholdSettings';
 import ExpenseManager from './components/ExpenseManager';
 import OnboardingModal from './components/OnboardingModal';
 import RepaymentManager from './components/RepaymentManager';
 import NeedsLedger from './components/NeedsLedger';
+import Avatar from './components/Avatar';
 import { formatMoney } from './lib/money';
 import {
   loadActiveSpaceId,
@@ -39,7 +40,8 @@ import {
   pushOrMergeRoom,
   subscribeToRoom,
 } from './lib/cloudSync';
-import { setLocalMemberId } from './lib/identity';
+import { getLocalMemberId, setLocalMemberId } from './lib/identity';
+import { buildMonthWallet, findNewExpenses, monthKeyOf, sortExpensesNewestFirst } from './lib/wallet';
 import {
   activateProfile,
   deactivateProfile,
@@ -116,8 +118,12 @@ const DEMO_HOUSEHOLD: Household = {
  * First household for a brand-new guest profile: the guest is its only member
  * and its admin, so they can start adding housemates and bills straight away.
  */
-function createStarterHousehold(ownerName: string): Household {
-  const owner: Member = { id: crypto.randomUUID(), name: ownerName };
+function createStarterHousehold(ownerName: string, ownerAvatar?: string): Household {
+  const owner: Member = {
+    id: crypto.randomUUID(),
+    name: ownerName,
+    ...(ownerAvatar ? { avatar: ownerAvatar } : {}),
+  };
   const household: Household = {
     ...createEmptyHousehold(),
     members: [owner],
@@ -348,6 +354,7 @@ export default function App() {
 
 function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
   const profileName = profile.name.trim() || 'User';
+  const profileAvatar = profile.avatar ?? '';
   const {
     needRefresh: [needRefresh, setNeedRefresh],
     updateServiceWorker,
@@ -418,7 +425,7 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
         let savedHousehold = await loadHousehold();
         if (cancelled) return;
         if (!savedHousehold) {
-          savedHousehold = createStarterHousehold(profileName);
+          savedHousehold = createStarterHousehold(profileName, profileAvatar);
           await saveHousehold(savedHousehold);
           spacesIndex = await loadSpacesIndex();
         }
@@ -426,7 +433,7 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
         // profile is. Failing here is not worth blocking the app for.
         try {
           if (!await loadLocalIdentity()) {
-            await saveLocalIdentity({ name: profileName, avatar: '' });
+            await saveLocalIdentity({ name: profileName, avatar: profileAvatar });
           }
         } catch {
           // An unreadable identity is handled again when joining a room.
@@ -471,7 +478,7 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
       cancelled = true;
     };
     // MainApp is keyed by profile, so the name never changes while it is mounted.
-  }, [profileName]);
+  }, [profileAvatar, profileName]);
 
   const commitHousehold = async (nextState: Household): Promise<boolean> => {
     if (savingRef.current) return false;
@@ -513,7 +520,7 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
     try {
       let savedHousehold = await loadHousehold();
       if (!savedHousehold) {
-        savedHousehold = createStarterHousehold(profileName);
+        savedHousehold = createStarterHousehold(profileName, profileAvatar);
         await saveHousehold(savedHousehold);
       }
       const spacesIndex = await loadSpacesIndex();
@@ -997,6 +1004,18 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
   }, [activeSpaceId, household, isOnline, persistCloudHousehold]);
 
   const [dockHidden, setDockHidden] = useState(false);
+  const [seenExpenses, setSeenExpenses] = useState<{
+    householdId: string;
+    spaceId: string;
+    expenses: Expense[];
+  } | null>(null);
+  const [walletNotice, setWalletNotice] = useState<{ id: string; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!walletNotice) return;
+    const timeoutId = window.setTimeout(() => setWalletNotice(null), 6000);
+    return () => window.clearTimeout(timeoutId);
+  }, [walletNotice]);
 
   useEffect(() => {
     let lastY = window.scrollY;
@@ -1054,6 +1073,28 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
     url.searchParams.delete('snapshot');
     window.history.replaceState({}, '', url);
   };
+
+  // Tell everyone in the Space the moment a bill lands, whether it was added
+  // here or arrived from a housemate through the live room: who spent what,
+  // and what is left in the shared monthly wallet afterwards.
+  if (
+    household &&
+    (seenExpenses?.expenses !== household.expenses ||
+      seenExpenses.householdId !== household.id ||
+      seenExpenses.spaceId !== activeSpaceId)
+  ) {
+    setSeenExpenses({ householdId: household.id, spaceId: activeSpaceId, expenses: household.expenses });
+    if (
+      seenExpenses &&
+      seenExpenses.householdId === household.id &&
+      seenExpenses.spaceId === activeSpaceId
+    ) {
+      const added = findNewExpenses(seenExpenses.expenses, household.expenses);
+      if (added.length > 0) {
+        setWalletNotice({ id: added[0].id, text: describeNewBills(household, added) });
+      }
+    }
+  }
 
   if (isLoading || household === null) {
     return (
@@ -1125,6 +1166,10 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
     ? Math.min((currentMonthSpendingCents / monthlyBudgetCents) * 100, 100)
     : 0;
   const heroCents = hasMonthlyBudget ? remainingWalletCents : totalSpendingCents;
+  const walletAfter = new Map(
+    (buildMonthWallet(household, currentMonth)?.entries ?? [])
+      .map((entry) => [entry.expense.id, entry.balanceAfterCents]),
+  );
   const budgetState: 'ok' | 'near' | 'over' = !hasMonthlyBudget
     ? 'ok'
     : remainingWalletCents < 0
@@ -1433,7 +1478,7 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
           <OnboardingModal
             householdName={onboardingHousehold.name}
             initialName={onboardingIdentity?.name ?? ''}
-            initialAvatar={onboardingIdentity?.avatar ?? ''}
+            initialAvatar={onboardingIdentity?.avatar || profileAvatar}
             isSaving={onboardingBusy}
             error={onboardingError}
             onJoin={finishOnboarding}
@@ -1445,6 +1490,18 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
           />,
           document.body,
         )}
+        <div className="wallet-toast-region" role="status" aria-live="polite">
+          {walletNotice && (
+            <button
+              key={walletNotice.id}
+              type="button"
+              className="wallet-toast"
+              onClick={() => setWalletNotice(null)}
+            >
+              {walletNotice.text}
+            </button>
+          )}
+        </div>
         {needRefresh && (
           <div className="update-prompt" role="status" aria-live="polite">
             <p>
@@ -1699,7 +1756,7 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
               <div className="empty-state">No expenses recorded yet.</div>
             ) : (
               <div className="tx-list">
-                {household.expenses.slice(0, 3).map((exp, idx) => (
+                {sortExpensesNewestFirst(household.expenses).slice(0, 3).map((exp, idx) => (
                   <div
                     key={exp.id}
                     className="tx-row"
@@ -1718,8 +1775,14 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
                       </div>
                     </div>
                     <div className="tx-right">
-                      <div className="tx-amount money">{formatMoney(exp.amountCents)}</div>
-                      <div className="tx-sub">{exp.category}</div>
+                      <div className="tx-amount money">
+                        {walletAfter.has(exp.id) ? '−' : ''}{formatMoney(exp.amountCents)}
+                      </div>
+                      <div className="tx-sub">
+                        {walletAfter.has(exp.id)
+                          ? <>Wallet left <span className="money">{formatMoney(walletAfter.get(exp.id) ?? 0)}</span></>
+                          : exp.category}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -1772,9 +1835,11 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
                         className="account-card"
                         style={{ '--i': Math.min(idx, 7) } as CSSProperties}
                       >
-                        <div className={`account-icon ${statusClass}`} aria-hidden="true">
-                          {b.name.charAt(0).toUpperCase()}
-                        </div>
+                        <Avatar
+                          avatar={household.members.find((m) => m.id === b.memberId)?.avatar}
+                          name={b.name}
+                          className={`account-icon ${statusClass}`}
+                        />
                         <div className="account-name">{b.name}</div>
                         <div
                           className={`account-balance money ${
@@ -1868,6 +1933,7 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
             key={activeSpaceId}
             household={household}
             profileName={profileName}
+            profileAvatar={profileAvatar}
             theme={theme}
             setTheme={setTheme}
             onSwitchProfile={onSwitchProfile}
@@ -1947,6 +2013,26 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
       })()}
     </div>
   );
+}
+
+function describeNewBills(household: Household, added: Expense[]): string {
+  const myMemberId = getLocalMemberId(household.id);
+  const wallet = buildMonthWallet(household, monthKeyOf(new Date()));
+  let lead: string;
+  if (added.length === 1) {
+    const [bill] = added;
+    const payer = bill.paidById === myMemberId
+      ? 'You'
+      : household.members.find((m) => m.id === bill.paidById)?.name ?? 'A housemate';
+    lead = `${payer} spent ${formatMoney(bill.amountCents)} on ${bill.title}.`;
+  } else {
+    const total = added.reduce((sum, bill) => sum + bill.amountCents, 0);
+    lead = `${added.length} new bills, ${formatMoney(total)} in total.`;
+  }
+  if (!wallet) return lead;
+  return wallet.remainingCents >= 0
+    ? `${lead} Wallet: ${formatMoney(wallet.remainingCents)} left this month.`
+    : `${lead} Wallet: over by ${formatMoney(-wallet.remainingCents)} this month.`;
 }
 
 function getErrorMessage(error: unknown): string {

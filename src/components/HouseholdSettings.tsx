@@ -4,6 +4,7 @@ import type { Household } from '../types';
 import { centsToInputString, parseMoney } from '../lib/money';
 import { exportCsvReport, exportPdfReport } from '../lib/reports';
 import { getLocalMemberId } from '../lib/identity';
+import Avatar from './Avatar';
 import {
   enableRoomSync,
   isCloudConfigured,
@@ -13,6 +14,7 @@ import {
 type Props = {
   household: Household;
   profileName: string;
+  profileAvatar?: string;
   theme: 'light' | 'dark';
   setTheme: (theme: 'light' | 'dark') => void;
   onSwitchProfile: () => void;
@@ -41,6 +43,7 @@ function getBudgetInputs(household: Household): Record<string, string> {
 export default function HouseholdSettings({
   household,
   profileName,
+  profileAvatar,
   theme,
   setTheme,
   onSwitchProfile,
@@ -364,10 +367,8 @@ export default function HouseholdSettings({
 
   return (
     <div>
-      <section className="card row-between" aria-label="User profile">
-        <div className="avatar-circle" aria-hidden="true">
-          {profileName.charAt(0).toUpperCase() || 'U'}
-        </div>
+      <section className="card settings-profile" aria-label="User profile">
+        <Avatar avatar={profileAvatar} name={profileName} className="avatar-circle avatar-lg" />
         <div>
           <h2>{profileName}</h2>
           <p className="tx-sub">Guest profile, saved on this device</p>
@@ -703,9 +704,7 @@ export default function HouseholdSettings({
                 ) : (
                   <>
                     <div className="tx-left">
-                      <div className="tx-avatar">
-                        {member.avatar ?? member.name.charAt(0).toUpperCase()}
-                      </div>
+                      <Avatar avatar={member.avatar} name={member.name} className="tx-avatar" />
                       <div className="tx-info">
                         <p className="tx-title">{member.name}</p>
                         <div className="tx-sub">

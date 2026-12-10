@@ -301,6 +301,7 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
       date: expense.date,
       splitMode: expense.splitMode,
       shares,
+      ...(typeof expense.createdAt === 'string' ? { createdAt: expense.createdAt } : {}),
     });
   }
 

@@ -7,6 +7,8 @@ import {
   validateProfileName,
   type GuestProfile,
 } from '../lib/profiles';
+import { DEFAULT_AVATAR_ID } from '../lib/avatars';
+import Avatar, { AvatarPicker } from './Avatar';
 
 type Props = {
   onSelect: (profile: GuestProfile) => void;
@@ -25,6 +27,7 @@ export default function GuestScreen({ onSelect }: Props) {
   const hasProfiles = profiles.length > 0;
   const [isCreating, setIsCreating] = useState(!hasProfiles);
   const [name, setName] = useState('');
+  const [avatar, setAvatar] = useState(DEFAULT_AVATAR_ID);
   const [error, setError] = useState('');
 
   // Same fixed, non-scrolling layout as the old sign-in screen: lock the page
@@ -59,6 +62,7 @@ export default function GuestScreen({ onSelect }: Props) {
   const openCreate = () => {
     setError('');
     setName('');
+    setAvatar(DEFAULT_AVATAR_ID);
     setIsCreating(true);
     window.setTimeout(() => nameInputRef.current?.focus(), 0);
   };
@@ -72,7 +76,7 @@ export default function GuestScreen({ onSelect }: Props) {
       return;
     }
     try {
-      onSelect(createProfile(name));
+      onSelect(createProfile(name, avatar));
     } catch (createError) {
       setError(
         createError instanceof Error ? createError.message : 'Could not create the profile.',
@@ -107,9 +111,7 @@ export default function GuestScreen({ onSelect }: Props) {
                     className="guest-option"
                     onClick={() => onSelect(profile)}
                   >
-                    <span className="avatar-circle" aria-hidden="true">
-                      {profile.name.charAt(0).toUpperCase()}
-                    </span>
+                    <Avatar avatar={profile.avatar} name={profile.name} />
                     <span className="guest-option-name">{profile.name}</span>
                     <span className="guest-option-arrow" aria-hidden="true"><ArrowIcon /></span>
                   </button>
@@ -141,6 +143,8 @@ export default function GuestScreen({ onSelect }: Props) {
                 aria-describedby={error ? 'guest-name-error' : undefined}
               />
             </div>
+
+            <AvatarPicker value={avatar} onChange={setAvatar} />
 
             <div className="auth-message-slot" aria-live="polite">
               {error ? (
