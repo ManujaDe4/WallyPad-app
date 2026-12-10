@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-
-const AVATARS = ['👨‍💻', '🦁', '⚡', '☕', '🚀'];
+import Avatar, { AvatarPicker } from './Avatar';
+import { DEFAULT_AVATAR_ID, isAvatarId } from '../lib/avatars';
 const MAX_NICKNAME_LENGTH = 80;
 
 type Props = {
@@ -25,7 +25,7 @@ export default function OnboardingModal({
 }: Props) {
   const [nickname, setNickname] = useState(initialName);
   const [avatar, setAvatar] = useState(
-    AVATARS.includes(initialAvatar) ? initialAvatar : AVATARS[0],
+    isAvatarId(initialAvatar) ? initialAvatar : DEFAULT_AVATAR_ID,
   );
   const [validationError, setValidationError] = useState('');
 
@@ -56,7 +56,7 @@ export default function OnboardingModal({
         <span className="sheet-handle" aria-hidden="true" />
         <div className="row-between">
           <h2 id="onboarding-title">Welcome to the flat!</h2>
-          <span className="avatar-circle" aria-hidden="true">{avatar}</span>
+          <Avatar avatar={avatar} name={nickname} className="avatar-circle avatar-lg" />
         </div>
         <p id="onboarding-description" className="tx-sub">
           You’re joining <strong>{householdName}</strong>. What should your housemates call you?
@@ -78,23 +78,7 @@ export default function OnboardingModal({
               placeholder="e.g., Kavindu"
             />
           </div>
-          <fieldset className="form-group">
-            <legend>Choose your avatar</legend>
-            <div className="export-actions">
-              {AVATARS.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  className={`participant-chip ${avatar === option ? 'selected' : ''}`}
-                  aria-label={`Choose ${option} avatar`}
-                  aria-pressed={avatar === option}
-                  onClick={() => setAvatar(option)}
-                >
-                  {option}
-                </button>
-              ))}
-            </div>
-          </fieldset>
+          <AvatarPicker value={avatar} onChange={setAvatar} />
           {(validationError || error) && (
             <p className="amount-neg" role="alert">{validationError || error}</p>
           )}

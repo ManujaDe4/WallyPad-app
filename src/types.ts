@@ -11,6 +11,8 @@ export type Expense = {
   date: string; // YYYY-MM-DD
   splitMode: 'equal' | 'custom';
   shares: Share[];
+  /** When the bill was added (ISO time). Bills from older versions have none. */
+  createdAt?: string;
 };
 
 export type Repayment = {

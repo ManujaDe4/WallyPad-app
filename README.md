@@ -175,3 +175,7 @@ npm run build && npm run preview
 
 For Cloudflare Pages, build with `npm run build` and publish the generated
 `dist` directory.
+
+## Credits
+
+Profile avatars are "Notionists" by Zoish, remixed by [DiceBear](https://www.dicebear.com/styles/notionists), licensed [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). They are generated into `src/assets/avatars/` by `npm run avatars` (`scripts/generate-avatars.mjs`).

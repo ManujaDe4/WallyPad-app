@@ -199,6 +199,9 @@ export default function ExpenseManager({
       date,
       splitMode,
       shares: splitResult.shares,
+      createdAt: (editingExpenseId
+        ? household.expenses.find((exp) => exp.id === editingExpenseId)?.createdAt
+        : undefined) ?? new Date().toISOString(),
     };
 
     const nextExpenses = editingExpenseId
