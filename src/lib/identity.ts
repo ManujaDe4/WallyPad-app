@@ -1,8 +1,15 @@
+import { identityKeyPrefix } from './profiles';
+
+const DEFAULT_PREFIX = 'wallypad_identity_';
+
 export function getLocalMemberId(householdId: string): string | null {
   if (typeof localStorage === 'undefined') return null;
-  const key = `wallypad_identity_${householdId}`;
+  const prefix = identityKeyPrefix();
+  const key = `${prefix}${householdId}`;
   const stored = localStorage.getItem(key);
   if (stored) return stored;
+  // Data from the old RoomSplit app only ever belongs to the original profile.
+  if (prefix !== DEFAULT_PREFIX) return null;
   const legacyKey = `roomsplit_identity_${householdId}`;
   const legacyValue = localStorage.getItem(legacyKey);
   if (legacyValue) {
@@ -13,7 +20,9 @@ export function getLocalMemberId(householdId: string): string | null {
 }
 
 export function setLocalMemberId(householdId: string, memberId: string): void {
-  const key = `wallypad_identity_${householdId}`;
-  localStorage.setItem(key, memberId);
-  localStorage.removeItem(`roomsplit_identity_${householdId}`);
+  const prefix = identityKeyPrefix();
+  localStorage.setItem(`${prefix}${householdId}`, memberId);
+  if (prefix === DEFAULT_PREFIX) {
+    localStorage.removeItem(`roomsplit_identity_${householdId}`);
+  }
 }

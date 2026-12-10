@@ -2,9 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { useRegisterSW } from 'virtual:pwa-register/react';
-import type { Session } from '@supabase/supabase-js';
 import type { Household, LocalIdentity, Member, Space, SpaceAccent } from './types';
-import AuthScreen from './components/AuthScreen';
+import GuestScreen from './components/GuestScreen';
 import HouseholdSettings from './components/HouseholdSettings';
 import ExpenseManager from './components/ExpenseManager';
 import OnboardingModal from './components/OnboardingModal';
@@ -35,18 +34,25 @@ import {
 } from './lib/balances';
 import {
   isCloudConfigured,
-  getSupabaseClient,
   joinRoomSync,
   mergeHouseholds,
   pushOrMergeRoom,
   subscribeToRoom,
 } from './lib/cloudSync';
 import { setLocalMemberId } from './lib/identity';
+import {
+  activateProfile,
+  deactivateProfile,
+  deleteProfile,
+  restoreActiveProfile,
+  type GuestProfile,
+} from './lib/profiles';
 
 type Tab = 'overview' | 'expenses' | 'needs' | 'repayments' | 'settings';
 type MainAppProps = {
-  session: Session;
-  onSignOut: () => Promise<void>;
+  profile: GuestProfile;
+  onSwitchProfile: () => void;
+  onDeleteProfile: () => Promise<void>;
 };
 
 const DEMO_HOUSEHOLD: Household = {
@@ -105,6 +111,21 @@ const DEMO_HOUSEHOLD: Household = {
   ],
   repayments: [],
 };
+
+/**
+ * First household for a brand-new guest profile: the guest is its only member
+ * and its admin, so they can start adding housemates and bills straight away.
+ */
+function createStarterHousehold(ownerName: string): Household {
+  const owner: Member = { id: crypto.randomUUID(), name: ownerName };
+  const household: Household = {
+    ...createEmptyHousehold(),
+    members: [owner],
+    adminId: owner.id,
+  };
+  setLocalMemberId(household.id, owner.id);
+  return household;
+}
 
 function createEmptyHousehold(): Household {
   return {
@@ -295,79 +316,38 @@ function AnimatedMoney({ cents }: { cents: number }) {
 }
 
 export default function App() {
-  const [session, setSession] = useState<Session | null>(null);
-  const [isAuthLoading, setIsAuthLoading] = useState(true);
-  const [authError, setAuthError] = useState('');
+  const [profile, setProfile] = useState<GuestProfile | null>(restoreActiveProfile);
 
-  useEffect(() => {
-    let active = true;
-    let authEventReceived = false;
-    let unsubscribe: (() => void) | undefined;
-
-    const initializeAuth = async () => {
-      try {
-        const supabase = getSupabaseClient();
-        const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-          authEventReceived = true;
-          if (!active) return;
-          setSession(nextSession);
-          setAuthError('');
-          setIsAuthLoading(false);
-        });
-        unsubscribe = () => data.subscription.unsubscribe();
-
-        const { data: sessionData, error } = await supabase.auth.getSession();
-        if (error) throw error;
-        if (active && !authEventReceived) setSession(sessionData.session);
-      } catch (error) {
-        if (active) {
-          setAuthError(
-            error instanceof Error
-              ? error.message
-              : 'Could not check your sign-in status.',
-          );
-        }
-      } finally {
-        if (active) setIsAuthLoading(false);
-      }
-    };
-
-    void initializeAuth();
-    return () => {
-      active = false;
-      unsubscribe?.();
-    };
-  }, []);
-
-  const handleSignOut = async () => {
-    const { error } = await getSupabaseClient().auth.signOut();
-    if (error) throw error;
+  const selectProfile = (next: GuestProfile) => {
+    activateProfile(next);
+    setProfile(next);
   };
 
-  if (isAuthLoading) {
-    return (
-      <main className="app-shell" data-accent="cyan" aria-busy="true">
-        <header className="top-pill-bar" data-accent="cyan">
-          <span className="skeleton-item skeleton-pill" aria-hidden="true" />
-        </header>
-        <span className="sr-only" role="status">Checking your sign-in status…</span>
-      </main>
-    );
-  }
+  const switchProfile = () => {
+    deactivateProfile();
+    setProfile(null);
+  };
 
-  if (!session) {
-    return (
-      <AuthScreen
-        startupError={authError}
-        onClearStartupError={() => setAuthError('')}
-      />
-    );
-  }
+  const removeProfile = async () => {
+    if (!profile) return;
+    await deleteProfile(profile.id);
+    setProfile(null);
+  };
 
-  return <MainApp session={session} onSignOut={handleSignOut} />;
+  if (!profile) return <GuestScreen onSelect={selectProfile} />;
+
+  return (
+    <MainApp
+      key={profile.id}
+      profile={profile}
+      onSwitchProfile={switchProfile}
+      onDeleteProfile={removeProfile}
+    />
+  );
 }
 
-function MainApp({ session, onSignOut }: MainAppProps) {
+function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
+  const profileName = profile.name.trim() || 'User';
   const {
     needRefresh: [needRefresh, setNeedRefresh],
     updateServiceWorker,
@@ -438,9 +418,18 @@ function MainApp({ session, onSignOut }: MainAppProps) {
         let savedHousehold = await loadHousehold();
         if (cancelled) return;
         if (!savedHousehold) {
-          savedHousehold = DEMO_HOUSEHOLD;
+          savedHousehold = createStarterHousehold(profileName);
           await saveHousehold(savedHousehold);
           spacesIndex = await loadSpacesIndex();
+        }
+        // Joining a shared room matches members by name, so remember who this
+        // profile is. Failing here is not worth blocking the app for.
+        try {
+          if (!await loadLocalIdentity()) {
+            await saveLocalIdentity({ name: profileName, avatar: '' });
+          }
+        } catch {
+          // An unreadable identity is handled again when joining a room.
         }
         const selectedSpaceId = await loadActiveSpaceId();
         if (cancelled) return;
@@ -481,7 +470,8 @@ function MainApp({ session, onSignOut }: MainAppProps) {
     return () => {
       cancelled = true;
     };
-  }, []);
+    // MainApp is keyed by profile, so the name never changes while it is mounted.
+  }, [profileName]);
 
   const commitHousehold = async (nextState: Household): Promise<boolean> => {
     if (savingRef.current) return false;
@@ -523,7 +513,7 @@ function MainApp({ session, onSignOut }: MainAppProps) {
     try {
       let savedHousehold = await loadHousehold();
       if (!savedHousehold) {
-        savedHousehold = DEMO_HOUSEHOLD;
+        savedHousehold = createStarterHousehold(profileName);
         await saveHousehold(savedHousehold);
       }
       const spacesIndex = await loadSpacesIndex();
@@ -1090,10 +1080,6 @@ function MainApp({ session, onSignOut }: MainAppProps) {
 
   const hasMembers = household.members.length > 0;
   const now = new Date();
-  const metadataFullName = session.user.user_metadata.full_name;
-  const profileName = typeof metadataFullName === 'string' && metadataFullName.trim()
-    ? metadataFullName.trim()
-    : 'User';
   const userName = profileName.split(/\s+/)[0] || 'User';
   const hour = now.getHours();
   let timeGreeting = 'Good evening';
@@ -1882,10 +1868,10 @@ function MainApp({ session, onSignOut }: MainAppProps) {
             key={activeSpaceId}
             household={household}
             profileName={profileName}
-            profileEmail={session.user.email ?? ''}
             theme={theme}
             setTheme={setTheme}
-            onSignOut={onSignOut}
+            onSwitchProfile={onSwitchProfile}
+            onDeleteProfile={onDeleteProfile}
             onUpdateHousehold={commitHousehold}
             onLoadDemo={() => commitHousehold(DEMO_HOUSEHOLD)}
             onResetEmpty={() => commitHousehold(createEmptyHousehold())}
