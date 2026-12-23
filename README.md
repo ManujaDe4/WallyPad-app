@@ -16,8 +16,7 @@ after it has been loaded.
 
 ## Live Demo & Screenshots
 
-- **Cloudflare Pages demo:** [https://wallypad.pages.dev/]
-  *(deployment URL placeholder)*
+- **Cloudflare Pages demo:** <https://wallypad.pages.dev/>
 
 ![WallyPad desktop overview screenshot](docs/screenshots/desktop.png)
 
