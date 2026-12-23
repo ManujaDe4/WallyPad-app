@@ -10,6 +10,8 @@ import OnboardingModal from './components/OnboardingModal';
 import RepaymentManager from './components/RepaymentManager';
 import NeedsLedger from './components/NeedsLedger';
 import Avatar from './components/Avatar';
+import SnapshotBanner from './components/SnapshotBanner';
+import { createDemoHousehold } from './lib/demo';
 import { formatMoney } from './lib/money';
 import {
   loadActiveSpaceId,
@@ -34,10 +36,13 @@ import {
   suggestRepayments,
 } from './lib/balances';
 import {
+  fetchRoom,
   isCloudConfigured,
   joinRoomSync,
-  mergeHouseholds,
   pushOrMergeRoom,
+  reconcileSync,
+  sameSharedContent,
+  stampChanges,
   subscribeToRoom,
 } from './lib/cloudSync';
 import { getLocalMemberId, setLocalMemberId } from './lib/identity';
@@ -55,63 +60,6 @@ type MainAppProps = {
   profile: GuestProfile;
   onSwitchProfile: () => void;
   onDeleteProfile: () => Promise<void>;
-};
-
-const DEMO_HOUSEHOLD: Household = {
-  id: 'demo-house-1',
-  name: 'Colombo Student Flat',
-  currency: 'LKR',
-  updatedAt: '2026-11-08',
-  members: [
-    { id: 'm1', name: 'Manuja' },
-    { id: 'm2', name: 'Nimal' },
-    { id: 'm3', name: 'Kavindu' },
-  ],
-  expenses: [
-    {
-      id: 'e1',
-      title: 'Groceries',
-      category: 'Groceries',
-      amountCents: 300000,
-      paidById: 'm1',
-      date: '2026-11-06',
-      splitMode: 'equal',
-      shares: [
-        { memberId: 'm1', amountCents: 100000 },
-        { memberId: 'm2', amountCents: 100000 },
-        { memberId: 'm3', amountCents: 100000 },
-      ],
-    },
-    {
-      id: 'e2',
-      title: 'Electricity',
-      category: 'Utilities',
-      amountCents: 150000,
-      paidById: 'm2',
-      date: '2026-11-07',
-      splitMode: 'equal',
-      shares: [
-        { memberId: 'm1', amountCents: 50000 },
-        { memberId: 'm2', amountCents: 50000 },
-        { memberId: 'm3', amountCents: 50000 },
-      ],
-    },
-    {
-      id: 'e3',
-      title: 'Cleaning supplies',
-      category: 'Other',
-      amountCents: 60000,
-      paidById: 'm3',
-      date: '2026-11-08',
-      splitMode: 'equal',
-      shares: [
-        { memberId: 'm1', amountCents: 20000 },
-        { memberId: 'm2', amountCents: 20000 },
-        { memberId: 'm3', amountCents: 20000 },
-      ],
-    },
-  ],
-  repayments: [],
 };
 
 /**
@@ -321,8 +269,27 @@ function AnimatedMoney({ cents }: { cents: number }) {
   );
 }
 
+/** Reads a shared settlement link, if this page was opened from one. */
+function readSharedSnapshot(): { snapshot: ShareSnapshot | null; error: string } {
+  const param = new URLSearchParams(window.location.search).get('snapshot');
+  if (!param) return { snapshot: null, error: '' };
+  try {
+    return { snapshot: decodeShareSnapshot(param), error: '' };
+  } catch (error) {
+    return { snapshot: null, error: getErrorMessage(error) };
+  }
+}
+
+function clearSnapshotParam(): void {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('snapshot');
+  window.history.replaceState({}, '', url);
+}
+
 export default function App() {
   const [profile, setProfile] = useState<GuestProfile | null>(restoreActiveProfile);
+
+  const [visitorSnapshot, setVisitorSnapshot] = useState(() => readSharedSnapshot().snapshot);
 
   const selectProfile = (next: GuestProfile) => {
     activateProfile(next);
@@ -340,7 +307,26 @@ export default function App() {
     setProfile(null);
   };
 
-  if (!profile) return <GuestScreen onSelect={selectProfile} />;
+  if (!profile) {
+    // Whoever opens a shared settlement link should see it, profile or not.
+    if (visitorSnapshot) {
+      return (
+        <div className="app-shell">
+          <main className="main-content">
+            <SnapshotBanner
+              snapshot={visitorSnapshot}
+              actionLabel="Open WallyPad"
+              onAction={() => {
+                clearSnapshotParam();
+                setVisitorSnapshot(null);
+              }}
+            />
+          </main>
+        </div>
+      );
+    }
+    return <GuestScreen onSelect={selectProfile} />;
+  }
 
   return (
     <MainApp
@@ -379,11 +365,12 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
   const [spacesOpen, setSpacesOpen] = useState(false);
   const [creatingSpace, setCreatingSpace] = useState(false);
   const [newSpaceName, setNewSpaceName] = useState('');
-  const [newSpaceNickname, setNewSpaceNickname] = useState('');
+  const [newSpaceNickname, setNewSpaceNickname] = useState(profileName);
   const [createSpaceError, setCreateSpaceError] = useState('');
   const [createSpaceBusy, setCreateSpaceBusy] = useState(false);
-  const [snapshot, setSnapshot] = useState<ShareSnapshot | null>(null);
-  const [snapshotError, setSnapshotError] = useState('');
+  const [sharedSnapshot] = useState(readSharedSnapshot);
+  const [snapshot, setSnapshot] = useState<ShareSnapshot | null>(sharedSnapshot.snapshot);
+  const [snapshotError, setSnapshotError] = useState(sharedSnapshot.error);
   const [joinPrompt, setJoinPrompt] = useState<{ roomCode: string; pin: string } | null>(null);
   const [joinError, setJoinError] = useState('');
   const [joinBusy, setJoinBusy] = useState(false);
@@ -404,6 +391,15 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
   const spacesRef = useRef(spaces);
   const autoJoinKeyRef = useRef('');
   const onboardingSpaceIdRef = useRef<string | null>(null);
+  const saveQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+
+  // Local edits and room updates both write the open Space. Running them one
+  // at a time stops a slow room update from overwriting a bill saved after it.
+  const queueSave = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
+    const run = saveQueueRef.current.then(task, task);
+    saveQueueRef.current = run.catch(() => undefined);
+    return run;
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -455,14 +451,6 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
           url.searchParams.delete('pin');
           window.history.replaceState({}, '', url);
         }
-        const snapshotParam = new URLSearchParams(window.location.search).get('snapshot');
-        if (snapshotParam) {
-          try {
-            setSnapshot(decodeShareSnapshot(snapshotParam));
-          } catch (error) {
-            setSnapshotError(getErrorMessage(error));
-          }
-        }
       } catch (error) {
         if (!cancelled) {
           setStorageError(
@@ -486,11 +474,15 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
     setIsSaving(true);
     setStorageError('');
     setFailedNextState(null);
-    const stateToSave = nextState.syncRoomCode && nextState.syncPinHash
-      ? { ...nextState, pendingSync: true }
-      : nextState;
+    const stamped = stampChanges(household, nextState);
+    const stateToSave = stamped.syncRoomCode && stamped.syncPinHash
+      ? { ...stamped, pendingSync: true }
+      : stamped;
     try {
-      await saveHousehold(stateToSave);
+      await queueSave(async () => {
+        await saveHousehold(stateToSave, activeSpaceId);
+        householdRef.current = stateToSave;
+      });
       if (stateToSave.pendingSync) syncRetryBlockedRef.current = false;
       setHousehold(stateToSave);
       setSpaces((previous) => previous.map((space) => (
@@ -576,7 +568,11 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
     setCreateSpaceBusy(true);
     setCreateSpaceError('');
     const id = crypto.randomUUID();
-    const creator: Member = { id: crypto.randomUUID(), name: nickname };
+    const creator: Member = {
+      id: crypto.randomUUID(),
+      name: nickname,
+      ...(profileAvatar ? { avatar: profileAvatar } : {}),
+    };
     const nextHousehold: Household = {
       id,
       name,
@@ -596,14 +592,14 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
         household: nextHousehold,
       });
       await setActiveSpaceId(id);
-      await saveHousehold(saved.household);
+      await saveHousehold(saved.household, id);
       setSpaces((previous) => [...previous, saved]);
       setActiveSpaceIdState(id);
       setHousehold(saved.household);
       setSpacesOpen(false);
       setCreatingSpace(false);
       setNewSpaceName('');
-      setNewSpaceNickname('');
+      setNewSpaceNickname(profileName);
     } catch (error) {
       setCreateSpaceError(`Could not create Space: ${getErrorMessage(error)}`);
     } finally {
@@ -626,22 +622,34 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
     }
   };
 
-  const persistCloudHousehold = useCallback(async (
+  /** Saves a room update on top of the newest local copy of that Space. */
+  const persistCloudHousehold = useCallback((
     targetSpaceId: string,
-    nextHousehold: Household,
-  ): Promise<void> => {
+    roomCode: string,
+    update: (latest: Household) => Household,
+  ): Promise<Household | null> => queueSave(async () => {
+    const latest = householdRef.current;
+    if (
+      !latest || activeSpaceIdRef.current !== targetSpaceId ||
+      latest.syncRoomCode !== roomCode
+    ) return null;
     const targetSpace = spacesRef.current.find((space) => space.id === targetSpaceId);
     if (!targetSpace) throw new Error('The synced Space could not be found.');
+    const next = update(latest);
     const saved = await saveSpace({
       ...targetSpace,
-      name: nextHousehold.name,
-      household: nextHousehold,
+      name: next.name,
+      household: next,
     });
     setSpaces((previous) => previous.map((space) => (
       space.id === targetSpaceId ? saved : space
     )));
-    if (activeSpaceIdRef.current === targetSpaceId) setHousehold(saved.household);
-  }, []);
+    if (activeSpaceIdRef.current === targetSpaceId) {
+      householdRef.current = saved.household;
+      setHousehold(saved.household);
+    }
+    return saved.household;
+  }), [queueSave]);
 
   const addJoinedHousehold = useCallback(async (
     joined: Household,
@@ -671,6 +679,18 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
   }, []);
 
   const handleJoinedHousehold = useCallback(async (joined: Household): Promise<void> => {
+    const alreadyJoined = spacesRef.current.find(
+      (space) => space.household.syncRoomCode === joined.syncRoomCode,
+    );
+    if (alreadyJoined) {
+      await setActiveSpaceId(alreadyJoined.id);
+      setActiveSpaceIdState(alreadyJoined.id);
+      setHousehold(alreadyJoined.household);
+      setActiveTab('overview');
+      setJoinPrompt(null);
+      window.history.replaceState({}, document.title, window.location.pathname);
+      return;
+    }
     const identity = await loadLocalIdentity();
     window.history.replaceState({}, document.title, window.location.pathname);
     setJoinBusy(false);
@@ -734,14 +754,21 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
 
   const finishOnboarding = async (nickname: string, avatar: string): Promise<void> => {
     if (!onboardingHousehold) return;
+    // A housemate may already have been added by name, with bills of their own.
+    const existing = onboardingHousehold.members.find(
+      (entry) => entry.name.trim().toLowerCase() === nickname.toLowerCase(),
+    );
     const member: Member = {
-      id: crypto.randomUUID(),
-      name: nickname,
+      id: existing?.id ?? crypto.randomUUID(),
+      name: existing?.name ?? nickname,
       avatar,
+      updatedAt: new Date().toISOString(),
     };
     const nextHousehold: Household = {
       ...onboardingHousehold,
-      members: [...onboardingHousehold.members, member],
+      members: existing
+        ? onboardingHousehold.members.map((entry) => (entry.id === member.id ? member : entry))
+        : [...onboardingHousehold.members, member],
       updatedAt: new Date().toISOString().slice(0, 10),
       pendingSync: true,
     };
@@ -757,7 +784,7 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
       }
       const syncedHousehold = await pushOrMergeRoom(nextHousehold);
       if (syncedHousehold.pendingSync) syncRetryBlockedRef.current = true;
-      await saveHousehold(syncedHousehold);
+      await saveHousehold(syncedHousehold, spaceId);
       setHousehold(syncedHousehold);
       setSpaces((previous) => previous.map((space) => (
         space.id === spaceId
@@ -794,21 +821,13 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
     syncRetryBlockedRef.current = false;
     try {
       const result = await pushOrMergeRoom(sentHousehold);
-      if (
-        activeSpaceIdRef.current !== spaceId ||
-        householdRef.current?.syncRoomCode !== sentHousehold.syncRoomCode
-      ) return false;
-      const latest = householdRef.current;
-      if (!latest) return false;
-      const changedLocally = latest !== sentHousehold;
-      const merged = mergeHouseholds(latest, result, result.deletedIds ?? []);
-      const next = {
-        ...merged,
-        pendingSync: result.pendingSync || changedLocally,
-      };
       if (result.pendingSync) syncRetryBlockedRef.current = true;
-      await persistCloudHousehold(spaceId, next);
-      return !next.pendingSync;
+      const saved = await persistCloudHousehold(
+        spaceId,
+        sentHousehold.syncRoomCode ?? '',
+        (latest) => reconcileSync(latest, result),
+      );
+      return saved !== null && !saved.pendingSync;
     } catch (error) {
       syncRetryBlockedRef.current = true;
       setStorageError(`Could not save synced changes: ${getErrorMessage(error)}`);
@@ -881,47 +900,39 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
     const spaceId = activeSpaceId;
     let active = true;
     try {
+      const pinHash = currentHousehold.syncPinHash;
       const unsubscribe = subscribeToRoom(roomCode, (payload) => {
-        const remote = getRemoteHousehold(payload);
-        const local = householdRef.current;
-        if (
-          !active || !remote || !local ||
-          activeSpaceIdRef.current !== spaceId ||
-          local.syncRoomCode !== roomCode ||
-          remote.syncRoomCode !== roomCode
-        ) return;
-        if (
-          remote.lastSyncedAt &&
-          remote.lastSyncedAt === local.lastSyncedAt
-        ) return;
-        const merged = mergeHouseholds(local, remote, remote.deletedIds ?? []);
-        void persistCloudHousehold(spaceId, { ...merged, pendingSync: true })
-          .catch((error: unknown) => {
-            setStorageError(`Could not save a live room update: ${getErrorMessage(error)}`);
-          });
+        const receive = async () => {
+          // Rooms set up with supabase/schema.sql only announce that something
+          // changed, so the new version is then fetched with the PIN.
+          const remote = getRemoteHousehold(payload) ?? await fetchRoom(roomCode, pinHash);
+          const local = householdRef.current;
+          if (
+            !active || !local ||
+            activeSpaceIdRef.current !== spaceId ||
+            local.syncRoomCode !== roomCode ||
+            remote.syncRoomCode !== roomCode
+          ) return;
+          if (!local.pendingSync && sameSharedContent(local, remote)) return;
+          // An update got through, so the room is reachable again.
+          syncRetryBlockedRef.current = false;
+          await persistCloudHousehold(spaceId, roomCode, (latest) => reconcileSync(latest, remote));
+        };
+        receive().catch((error: unknown) => {
+          setStorageError(`Could not save a live room update: ${getErrorMessage(error)}`);
+        });
       });
       if (!currentHousehold.pendingSync && !syncingRef.current) {
         const initialHousehold = currentHousehold;
         syncingRef.current = true;
         void pushOrMergeRoom(initialHousehold)
           .then(async (syncedHousehold) => {
-            const latest = householdRef.current;
-            if (
-              !latest || activeSpaceIdRef.current !== spaceId ||
-              latest.syncRoomCode !== roomCode
-            ) return;
-            const changedLocally = latest !== initialHousehold;
-            const merged = mergeHouseholds(
-              latest,
-              syncedHousehold,
-              syncedHousehold.deletedIds ?? [],
-            );
-            const next = {
-              ...merged,
-              pendingSync: syncedHousehold.pendingSync || changedLocally,
-            };
             if (syncedHousehold.pendingSync) syncRetryBlockedRef.current = true;
-            await persistCloudHousehold(spaceId, next);
+            await persistCloudHousehold(
+              spaceId,
+              roomCode,
+              (latest) => reconcileSync(latest, syncedHousehold),
+            );
           })
           .catch((error: unknown) => {
             syncRetryBlockedRef.current = true;
@@ -967,23 +978,12 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
     syncingRef.current = true;
     void pushOrMergeRoom(sentHousehold)
       .then(async (syncedHousehold) => {
-        const latest = householdRef.current;
-        if (
-          !latest || activeSpaceIdRef.current !== spaceId ||
-          latest.syncRoomCode !== sentHousehold.syncRoomCode
-        ) return;
-        const hasNewerLocalChanges = latest !== sentHousehold;
-        const merged = mergeHouseholds(
-          latest,
-          syncedHousehold,
-          syncedHousehold.deletedIds ?? [],
-        );
-        const next = {
-          ...merged,
-          pendingSync: syncedHousehold.pendingSync || hasNewerLocalChanges,
-        };
         if (syncedHousehold.pendingSync) syncRetryBlockedRef.current = true;
-        await persistCloudHousehold(spaceId, next);
+        await persistCloudHousehold(
+          spaceId,
+          sentHousehold.syncRoomCode ?? '',
+          (latest) => reconcileSync(latest, syncedHousehold),
+        );
       })
       .catch((error: unknown) => {
         syncRetryBlockedRef.current = true;
@@ -1002,6 +1002,20 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
         }
       });
   }, [activeSpaceId, household, isOnline, persistCloudHousehold]);
+
+  const isSheetOpen = spacesOpen || joinPrompt !== null;
+  useEffect(() => {
+    if (!isSheetOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || joinBusy) return;
+      setSpacesOpen(false);
+      setCreatingSpace(false);
+      setCreateSpaceError('');
+      setJoinPrompt(null);
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isSheetOpen, joinBusy]);
 
   const [dockHidden, setDockHidden] = useState(false);
   const [seenExpenses, setSeenExpenses] = useState<{
@@ -1069,9 +1083,8 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
 
   const dismissSnapshot = () => {
     setSnapshot(null);
-    const url = new URL(window.location.href);
-    url.searchParams.delete('snapshot');
-    window.history.replaceState({}, '', url);
+    setSnapshotError('');
+    clearSnapshotParam();
   };
 
   // Tell everyone in the Space the moment a bill lands, whether it was added
@@ -1156,7 +1169,6 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
       (monthCategoryTotals.get(expense.category) ?? 0) + expense.amountCents,
     );
   }
-  const snapshotTransfers = snapshot?.transfers ?? [];
   const memberBalances = calculateBalances(household);
   const suggestedTransfers = suggestRepayments(memberBalances);
   const hasMonthlyBudget = (household.monthlyBudgetCents ?? 0) > 0;
@@ -1349,7 +1361,7 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
                         setCreatingSpace(false);
                         setCreateSpaceError('');
                         setNewSpaceName('');
-                        setNewSpaceNickname('');
+                        setNewSpaceNickname(profileName);
                       }}
                     >
                       Cancel
@@ -1505,8 +1517,8 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
         {needRefresh && (
           <div className="update-prompt" role="status" aria-live="polite">
             <p>
-              A new version of WallyPad is available — Save or cancel any open
-              form before updating
+              A new version of WallyPad is available. Save or cancel any open
+              form before updating.
             </p>
             <div className="update-prompt-actions">
               <button
@@ -1527,35 +1539,17 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
           </div>
         )}
         {snapshotError && (
-          <div className="card amount-neg" role="alert">{snapshotError}</div>
+          <div className="card row-between" role="alert">
+            <p className="amount-neg">{snapshotError}</p>
+            <button type="button" className="ghost" onClick={dismissSnapshot}>Dismiss</button>
+          </div>
         )}
         {snapshot && (
-          <section className="snapshot-banner card" aria-label="Shared Settlement Snapshot">
-            <div className="row-between">
-              <div>
-                <h2>Shared Settlement Snapshot</h2>
-                <p className="tx-sub">{snapshot.name} · Read-only</p>
-              </div>
-              <button type="button" onClick={dismissSnapshot}>Return to my ledger</button>
-            </div>
-            {snapshotTransfers.length ? snapshotTransfers.map((transfer) => (
-              <div className="row-between snapshot-transfer" key={`${transfer.fromId}-${transfer.toId}`}>
-                <span>{transfer.fromName} → {transfer.toName}</span>
-                <strong>{formatMoney(transfer.amountCents)}</strong>
-              </div>
-            )) : <p className="empty-state">Everyone is settled up.</p>}
-            <div className="snapshot-balances">
-              {snapshot.balances.map((balance) => (
-                <div className="row-between" key={balance.memberId}>
-                  <span>{balance.name}</span>
-                  <strong className={balance.balanceCents > 0 ? 'amount-pos' : balance.balanceCents < 0 ? 'amount-neg' : ''}>
-                    {balance.balanceCents > 0 ? '+' : ''}{formatMoney(balance.balanceCents)}
-                  </strong>
-                </div>
-              ))}
-            </div>
-            <p className="tx-sub">Total spend: {formatMoney(snapshot.totalSpendingCents)}</p>
-          </section>
+          <SnapshotBanner
+            snapshot={snapshot}
+            actionLabel="Return to my ledger"
+            onAction={dismissSnapshot}
+          />
         )}
         {storageError && (
           <div
@@ -1623,7 +1617,8 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
                       ? 'This month'
                       : 'This week'}</span>
                 <span className="pill">
-                  {filteredExpenses.length} {filteredExpenses.length === 1 ? 'bill' : 'bills'}
+                  {/* The wallet is always this month's, whatever period is picked. */}
+                  {countLabel(hasMonthlyBudget ? currentMonthExpenses.length : filteredExpenses.length, 'bill')}
                 </span>
               </div>
               <div className="hero-amount money">
@@ -1655,8 +1650,10 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
               ) : (
                 <p className="hero-sub">
                   {suggestedTransfers.length === 0
-                    ? 'All housemate balances are settled'
-                    : `${suggestedTransfers.length} suggested transfer(s) to settle up`}
+                    ? household.expenses.length === 0
+                      ? 'Add a bill to get started'
+                      : 'All housemate balances are settled'
+                    : `${countLabel(suggestedTransfers.length, 'suggested transfer')} to settle up`}
                 </p>
               )}
               <div className="hero-actions">
@@ -1693,11 +1690,16 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
               </div>
             </div>
 
-            {sortedCategories.length > 0 && (
+            {household.expenses.length > 0 && (
               <>
                 <div className="section-head">
                   <h2>Spending by category</h2>
                 </div>
+                {sortedCategories.length === 0 && (
+                  <div className="empty-state">
+                    No bills {periodFilter === 'week' ? 'this week' : 'this month'} yet.
+                  </div>
+                )}
                 <div className="block-stack">
                   {sortedCategories.map(([cat, cents], idx) => {
                     const cap = household.categoryBudgetsCents?.[cat];
@@ -1718,7 +1720,7 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
                         style={{ '--i': Math.min(idx, 7), zIndex: idx + 1 } as CSSProperties}
                       >
                         <div className="tag-row">
-                          <span className="pill">{billCount} {billCount === 1 ? 'bill' : 'bills'}</span>
+                          <span className="pill">{countLabel(billCount, 'bill')}</span>
                           <span className="pill">{share}% of spend</span>
                         </div>
                         <h3 className="cat-name">{cat}</h3>
@@ -1753,7 +1755,12 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
               </button>
             </div>
             {household.expenses.length === 0 ? (
-              <div className="empty-state">No expenses recorded yet.</div>
+              <div className="empty-state">
+                <p>No bills yet. Add the first one and WallyPad splits it for you.</p>
+                <button type="button" className="primary" onClick={() => navigate('expenses')}>
+                  Add a bill
+                </button>
+              </div>
             ) : (
               <div className="tx-list">
                 {sortExpensesNewestFirst(household.expenses).slice(0, 3).map((exp, idx) => (
@@ -1791,17 +1798,20 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
 
             <details className="report-preview">
               <summary>Weekly &amp; monthly breakdown</summary>
-              <h3>Recent weeks</h3>
+              {household.expenses.length === 0 && (
+                <p className="tx-sub">Weekly and monthly totals appear here once you add a bill.</p>
+              )}
+              {household.expenses.length > 0 && <h3>Recent weeks</h3>}
               {reportSummaries.weekly.slice(0, 4).map((row) => (
                 <div className="row-between report-row" key={row.period}>
-                  <span>{row.period}<small>{row.billCount} bills · {row.topCategory}</small></span>
+                  <span>{row.period}<small>{countLabel(row.billCount, 'bill')} · {row.topCategory}</small></span>
                   <strong className="money">{formatMoney(row.totalCents)}</strong>
                 </div>
               ))}
-              <h3>Recent months</h3>
+              {household.expenses.length > 0 && <h3>Recent months</h3>}
               {reportSummaries.monthly.slice(0, 3).map((row) => (
                 <div className="row-between report-row" key={row.period}>
-                  <span>{row.period}<small>{row.billCount} bills</small></span>
+                  <span>{row.period}<small>{countLabel(row.billCount, 'bill')}</small></span>
                   <strong className="money">{formatMoney(row.totalCents)}</strong>
                 </div>
               ))}
@@ -1871,7 +1881,9 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
               </div>
               {suggestedTransfers.length === 0 ? (
                 <div className="empty-state">
-                  All settled up! Every housemate is at LKR 0.00.
+                  {household.expenses.length === 0
+                    ? 'Once you share a bill, who should pay whom shows up here.'
+                    : 'All settled up! Every housemate is at LKR 0.00.'}
                 </div>
               ) : (
                 <div className="tx-list">
@@ -1939,9 +1951,9 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
             onSwitchProfile={onSwitchProfile}
             onDeleteProfile={onDeleteProfile}
             onUpdateHousehold={commitHousehold}
-            onLoadDemo={() => commitHousehold(DEMO_HOUSEHOLD)}
-            onResetEmpty={() => commitHousehold(createEmptyHousehold())}
-            onJoinHousehold={addJoinedHousehold}
+            onLoadDemo={() => commitHousehold(createDemoHousehold())}
+            onResetEmpty={() => commitHousehold(createStarterHousehold(profileName, profileAvatar))}
+            onJoinHousehold={handleJoinedHousehold}
             onSyncNow={syncNow}
             isSaving={isSaving}
           />
@@ -2013,6 +2025,10 @@ function MainApp({ profile, onSwitchProfile, onDeleteProfile }: MainAppProps) {
       })()}
     </div>
   );
+}
+
+function countLabel(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 function describeNewBills(household: Household, added: Expense[]): string {

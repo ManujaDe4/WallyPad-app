@@ -1,4 +1,10 @@
-export type Member = { id: string; name: string; avatar?: string };
+export type Member = {
+  id: string;
+  name: string;
+  avatar?: string;
+  /** Last change (ISO time), so the newest version wins in a shared room. */
+  updatedAt?: string;
+};
 export type LocalIdentity = { name: string; avatar: string };
 export type Share = { memberId: string; amountCents: number };
 
@@ -13,6 +19,8 @@ export type Expense = {
   shares: Share[];
   /** When the bill was added (ISO time). Bills from older versions have none. */
   createdAt?: string;
+  /** Last edit (ISO time), so the newest version wins in a shared room. */
+  updatedAt?: string;
 };
 
 export type Repayment = {
@@ -44,6 +52,8 @@ export type Household = {
   adminId?: string;
   monthlyBudgetCents?: number;
   categoryBudgetsCents?: Record<string, number>;
+  /** Last change to the name or budgets (ISO time). */
+  settingsUpdatedAt?: string;
   themeAccent?: SpaceAccent;
   syncRoomCode?: string;
   syncPinHash?: string;

@@ -174,17 +174,25 @@ export async function loadHousehold(): Promise<Household | null> {
   return (await db.get('appState', 'current')) ?? null;
 }
 
-export async function saveHousehold(household: Household): Promise<void> {
+/**
+ * Saves a household into its Space. Pass the Space it was edited in: another
+ * tab may have opened a different Space since, and falling back to whichever
+ * is open now would overwrite that one.
+ */
+export async function saveHousehold(household: Household, spaceId?: string): Promise<void> {
   const db = await getDatabase();
   const transaction = db.transaction(['appState', 'spaces', 'settings'], 'readwrite');
-  await transaction.objectStore('appState').put(household, 'current');
   const activeId = await transaction.objectStore('settings').get('activeSpaceId');
-  if (activeId) {
-    const activeSpace = await transaction.objectStore('spaces').get(activeId);
-    if (activeSpace) {
+  const targetId = spaceId || activeId;
+  if (!targetId || targetId === activeId) {
+    await transaction.objectStore('appState').put(household, 'current');
+  }
+  if (targetId) {
+    const targetSpace = await transaction.objectStore('spaces').get(targetId);
+    if (targetSpace) {
       await transaction.objectStore('spaces').put(
-        { ...activeSpace, name: household.name, household },
-        activeId,
+        { ...targetSpace, name: household.name, household },
+        targetId,
       );
     }
   }

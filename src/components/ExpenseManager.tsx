@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { CSSProperties, FormEvent } from 'react';
 import type { Expense, Household } from '../types';
 import { centsToInputString, formatMoney } from '../lib/money';
-import { buildCustomSplit, splitEqual } from '../lib/split';
+import { getLocalMemberId } from '../lib/identity';
+import { buildCustomSplit, isEqualSplit, splitEqual } from '../lib/split';
+import { sortExpensesNewestFirst } from '../lib/wallet';
 import { buildSupermarketSplit, evaluateMoneyExpression } from '../lib/mathInput';
 
 type Props = {
@@ -43,7 +45,13 @@ export default function ExpenseManager({
   const [category, setCategory] = useState<string>('Groceries');
   const [amountInput, setAmountInput] = useState('');
   const [date, setDate] = useState(getLocalTodayDate);
-  const [paidById, setPaidById] = useState<string>(members[0]?.id ?? '');
+  // Whoever is adding the bill most likely paid it.
+  const myMemberId = getLocalMemberId(household.id);
+  const defaultPayerId = members.some((m) => m.id === myMemberId)
+    ? myMemberId ?? ''
+    : members[0]?.id ?? '';
+  const [paidById, setPaidById] = useState<string>(defaultPayerId);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
   const [participantIds, setParticipantIds] = useState<string[]>(() =>
     members.map((m) => m.id),
   );
@@ -73,7 +81,7 @@ export default function ExpenseManager({
 
   const activePaidById = members.some((m) => m.id === paidById)
     ? paidById
-    : members[0].id;
+    : defaultPayerId;
 
   const getMemberName = (id: string) =>
     members.find((m) => m.id === id)?.name ?? 'Unknown';
@@ -84,7 +92,7 @@ export default function ExpenseManager({
     setCategory('Groceries');
     setAmountInput('');
     setDate(getLocalTodayDate());
-    setPaidById(members[0]?.id ?? '');
+    setPaidById(defaultPayerId);
     setParticipantIds(members.map((m) => m.id));
     setSplitMode('equal');
     setCustomInputs({});
@@ -110,7 +118,9 @@ export default function ExpenseManager({
     setDate(exp.date);
     setPaidById(exp.paidById);
     setParticipantIds(exp.shares.map((s) => s.memberId));
-    setSplitMode(exp.splitMode);
+    // Bills with personal items used to be saved as "equal". Open them with
+    // their real shares, or saving any edit would split them evenly.
+    setSplitMode(isEqualSplit(exp) ? 'equal' : 'custom');
 
     const customMap: Record<string, string> = {};
     for (const share of exp.shares) {
@@ -120,8 +130,15 @@ export default function ExpenseManager({
     setDeductPersonalItems(false);
     setPersonalInputs({});
     setFormError('');
+    // The form is above the list, usually off screen.
+    titleInputRef.current?.focus({ preventScroll: true });
+    titleInputRef.current?.closest('section')?.scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    });
   };
 
+  // A housemate can be removed from another device while this form is open.
+  const activeParticipantIds = participantIds.filter((id) => members.some((m) => m.id === id));
   const parsedAmountPreview = amountInput.trim()
     ? evaluateMoneyExpression(amountInput)
     : null;
@@ -130,10 +147,10 @@ export default function ExpenseManager({
       ? deductPersonalItems
         ? buildSupermarketSplit(
             parsedAmountPreview.cents,
-            participantIds,
+            activeParticipantIds,
             personalInputs,
           )
-        : splitEqual(parsedAmountPreview.cents, participantIds)
+        : splitEqual(parsedAmountPreview.cents, activeParticipantIds)
       : null;
 
   const handleSubmit = async (e: FormEvent) => {
@@ -156,14 +173,17 @@ export default function ExpenseManager({
       return;
     }
 
+    if (parsedAmount.cents === 0) {
+      setFormError('Amount must be greater than LKR 0.00.');
+      return;
+    }
+
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       setFormError('Please select a valid date (YYYY-MM-DD).');
       return;
     }
 
-    const validParticipantIds = participantIds.filter((id) =>
-      members.some((m) => m.id === id),
-    );
+    const validParticipantIds = activeParticipantIds;
 
     if (validParticipantIds.length === 0) {
       setFormError('Select at least one participant to share this expense.');
@@ -197,7 +217,7 @@ export default function ExpenseManager({
       amountCents: parsedAmount.cents,
       paidById: activePaidById,
       date,
-      splitMode,
+      splitMode: splitMode === 'equal' && deductPersonalItems ? 'custom' : splitMode,
       shares: splitResult.shares,
       createdAt: (editingExpenseId
         ? household.expenses.find((exp) => exp.id === editingExpenseId)?.createdAt
@@ -233,7 +253,7 @@ export default function ExpenseManager({
     setConfirmDeleteId(null);
   };
 
-  const filteredExpenses = household.expenses.filter((exp) => {
+  const filteredExpenses = sortExpensesNewestFirst(household.expenses).filter((exp) => {
     const matchesTitle = exp.title
       .toLowerCase()
       .includes(searchQuery.trim().toLowerCase());
@@ -309,6 +329,8 @@ export default function ExpenseManager({
             <label htmlFor="exp-title">Expense Title</label>
             <input
               id="exp-title"
+              ref={titleInputRef}
+              maxLength={MAX_TITLE_LENGTH}
               type="text"
               value={title}
               onChange={(e) => {
@@ -391,7 +413,7 @@ export default function ExpenseManager({
 
           <fieldset className="card">
             <legend>
-              Split Between ({participantIds.length} selected)
+              Split Between ({activeParticipantIds.length} selected)
             </legend>
             <div className="row-between">
               {members.map((m) => {
@@ -417,7 +439,7 @@ export default function ExpenseManager({
 
           {splitMode === 'equal' && equalPreviewResult?.ok && (
             <div className="card">
-              <strong>Equal Split Preview:</strong>
+              <strong>{deductPersonalItems ? 'Split Preview:' : 'Equal Split Preview:'}</strong>
               <div className="export-actions">
                 {equalPreviewResult.shares.map((s) => (
                   <span
@@ -445,7 +467,7 @@ export default function ExpenseManager({
                   Enter each member's personal item total
                 </label>
               </div>
-              {deductPersonalItems && participantIds.map((memberId) => (
+              {deductPersonalItems && activeParticipantIds.map((memberId) => (
                 <div className="form-group" key={memberId}>
                   <label htmlFor={`personal-${memberId}`}>{getMemberName(memberId)}</label>
                   <input
@@ -472,14 +494,14 @@ export default function ExpenseManager({
             </details>
           )}
 
-          {splitMode === 'custom' && participantIds.length > 0 && (
+          {splitMode === 'custom' && activeParticipantIds.length > 0 && (
             <div
               className="card"
             >
               <strong>
                 Custom Share per Housemate (LKR):
               </strong>
-              {participantIds.map((memberId) => (
+              {activeParticipantIds.map((memberId) => (
                 <div key={memberId} className="form-group">
                   <label htmlFor={`custom-share-${memberId}`}>
                     {getMemberName(memberId)}
@@ -568,7 +590,11 @@ export default function ExpenseManager({
       </div>
 
       {filteredExpenses.length === 0 ? (
-        <div className="empty-state">No matching expenses found.</div>
+        <div className="empty-state">
+          {household.expenses.length === 0
+            ? 'No bills yet. Fill in the form above to add your first one.'
+            : 'No bills match this search. Try another title or category.'}
+        </div>
       ) : (
         <div className="tx-list">
           {filteredExpenses.map((exp, index) => (
@@ -599,7 +625,7 @@ export default function ExpenseManager({
               </div>
               <div className="tx-right">
                 <strong className="tx-amount money">{formatMoney(exp.amountCents)}</strong>
-                <span className="pill">{exp.splitMode}</span>
+                <span className="pill">{isEqualSplit(exp) ? 'equal' : 'custom'}</span>
                 {confirmDeleteId === exp.id ? (
                   <div className="export-actions">
                     <button

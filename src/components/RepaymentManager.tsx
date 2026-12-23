@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { CSSProperties, FormEvent } from 'react';
 import type { Household, Repayment } from '../types';
 import { calculateBalances, suggestRepayments } from '../lib/balances';
@@ -22,7 +22,11 @@ export default function RepaymentManager({
   isSaving,
 }: Props) {
   const balances = calculateBalances(household);
+  const repaymentHistory = [...household.repayments].sort(
+    (a, b) => b.date.localeCompare(a.date),
+  );
   const suggestions = suggestRepayments(balances);
+  const amountInputRef = useRef<HTMLInputElement | null>(null);
   const [fromId, setFromId] = useState('');
   const [toId, setToId] = useState('');
   const [amountInput, setAmountInput] = useState('');
@@ -41,6 +45,11 @@ export default function RepaymentManager({
     setToId(suggestion.toId);
     setAmountInput(centsToInputString(suggestion.amountCents));
     setFormError('');
+    // Bring the filled-in form into view so it can be checked and saved.
+    amountInputRef.current?.closest('.card')?.scrollIntoView({
+      block: 'center',
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    });
   };
 
   const handleSubmit = async (event: FormEvent) => {
@@ -176,7 +185,7 @@ export default function RepaymentManager({
               <div>
                 <strong>{household.name}</strong>
                 <small style={{ display: 'block', color: 'var(--muted)' }}>Read-only settlement snapshot</small>
-                <small style={{ display: 'block', color: 'var(--muted)' }}>{suggestions.length} suggested transfer(s)</small>
+                <small style={{ display: 'block', color: 'var(--muted)' }}>{suggestions.length} suggested {suggestions.length === 1 ? 'transfer' : 'transfers'}</small>
               </div>
             </div>
             <div className="form-group" style={{ marginTop: '1rem' }}>
@@ -193,7 +202,9 @@ export default function RepaymentManager({
       <div className="card">
         <h2>Suggested Settlements</h2>
         {suggestions.length === 0 ? (
-          <div className="empty-state">No repayments needed right now.</div>
+          <div className="empty-state">{household.expenses.length === 0
+              ? 'Add a bill first. WallyPad then works out who should pay whom.'
+              : 'No repayments needed right now.'}</div>
         ) : (
           <div className="tx-list">
             {suggestions.map((suggestion, index) => (
@@ -210,7 +221,7 @@ export default function RepaymentManager({
                     <p className="tx-title">
                       {suggestion.fromName} pays {suggestion.toName}
                     </p>
-                    <div className="tx-sub">Recommended transfer</div>
+                    <div className="tx-sub">Suggested</div>
                   </div>
                 </div>
                 <div className="tx-right">
@@ -239,7 +250,7 @@ export default function RepaymentManager({
         <h2>Record Repayment</h2>
         {household.members.length < 2 ? (
           <p className="empty-state">
-            Add at least two housemates to record repayments.
+            Repayments need at least two housemates. Add them in Settings.
           </p>
         ) : (
           <form onSubmit={handleSubmit} noValidate>
@@ -286,6 +297,7 @@ export default function RepaymentManager({
                 <label htmlFor="repayment-amount">Amount (LKR)</label>
                 <input
                   id="repayment-amount"
+                  ref={amountInputRef}
                   type="text"
                   inputMode="decimal"
                   value={amountInput}
@@ -326,10 +338,10 @@ export default function RepaymentManager({
       <div className="card">
         <h2>Repayment History</h2>
         {household.repayments.length === 0 ? (
-          <div className="empty-state">No repayments recorded yet.</div>
+          <div className="empty-state">No repayments yet. Record one here after someone pays a housemate back.</div>
         ) : (
           <div className="tx-list">
-            {household.repayments.map((repayment, index) => (
+            {repaymentHistory.map((repayment, index) => (
               <div
                 key={repayment.id}
                 className="tx-row"
