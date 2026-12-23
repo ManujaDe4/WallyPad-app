@@ -20,6 +20,22 @@ Release checks:
 - `npm run lint` — passed
 - `npm run build` — passed
 
+### 2026-12-23 full QA pass
+
+All 52 automated tests, lint and the build passed. The app was also driven in
+Chromium at 340, 390 and 1280 px, in light and dark mode:
+
+- Every screen, empty and with the demo ledger; no content past the screen edge.
+- Two devices in one room, against a simulated Supabase: joining, adding,
+  editing and deleting bills, renaming, setting and clearing the budget, and
+  merging changes made offline. Both ended identical, with no writes while idle.
+- Two tabs of one profile with different Spaces open.
+- An offline reload through the Service Worker keeps the app and its data.
+- `supabase/schema.sql` on PostgreSQL 16: runs twice, rejects a wrong PIN, and
+  does not expose households or PIN hashes to direct reads.
+
+Not covered: a real Supabase project, real phones, and the update prompt.
+
 ## Hands-on release checklist
 
 These are manual release checks and remain unchecked until performed on the

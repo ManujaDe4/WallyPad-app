@@ -1,4 +1,4 @@
-import type { Share } from '../types';
+import type { Expense, Share } from '../types';
 import { parseMoney } from './money';
 
 export type SplitResult =
@@ -91,4 +91,11 @@ export function buildCustomSplit(
   }
 
   return { ok: true, shares };
+}
+
+/** Whether a bill's saved shares really are an even split of its amount. */
+export function isEqualSplit(expense: Expense): boolean {
+  if (expense.splitMode !== 'equal') return false;
+  const amounts = expense.shares.map((share) => share.amountCents);
+  return Math.max(...amounts) - Math.min(...amounts) <= 1;
 }

@@ -71,7 +71,7 @@ export default function NeedsLedger({
 
   const openPriceEntry = (item: NeedItem) => {
     setEditingPriceId(item.id);
-    setPriceInput(centsToInputString(item.lastPriceCents));
+    setPriceInput(item.lastPriceCents > 0 ? centsToInputString(item.lastPriceCents) : '');
     setItemError('');
   };
 
@@ -135,6 +135,7 @@ export default function NeedsLedger({
         <div>
           <h2 id="needs-ledger-title">Monthly Needs Spend</h2>
           <p className="money">{formatMoney(monthlySpendCents)}</p>
+          <p className="tx-sub">Ticked-off items this month. Not added to your bills.</p>
         </div>
         <span className="tx-avatar" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" width={22} height={22}>
@@ -172,7 +173,7 @@ export default function NeedsLedger({
         <div className="tx-list" aria-label="Recurring needs">
           {sortedItems.map((item, index) => (
             <article
-              className="tx-row"
+              className={`tx-row need-row ${editingPriceId === item.id ? 'is-editing' : ''}`}
               key={item.id}
               style={{ '--i': Math.min(index, 7) } as CSSProperties}
             >
@@ -193,9 +194,9 @@ export default function NeedsLedger({
                 </button>
                 <div className="tx-info">
                   <p className="tx-title">{item.name}</p>
-                  {item.lastPurchasedAt && (
-                    <p className="tx-sub">Last purchased {item.lastPurchasedAt}</p>
-                  )}
+                  <p className="tx-sub">
+                    {item.lastPurchasedAt ? `Last purchased ${item.lastPurchasedAt}` : 'Not bought yet'}
+                  </p>
                   {editingPriceId === item.id && (
                     <form
                       onSubmit={(event) => {
@@ -211,6 +212,7 @@ export default function NeedsLedger({
                           min="0.01"
                           step="0.01"
                           inputMode="decimal"
+                          placeholder="0.00"
                           value={priceInput}
                           onChange={(event) => setPriceInput(event.target.value)}
                           autoFocus
@@ -245,7 +247,7 @@ export default function NeedsLedger({
                   disabled={isSaving}
                   onClick={() => void handleDelete(item)}
                 >
-                  <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M4.5 6h11m-9.5 0 .6 10h6.8l.6-10M8 6V4h4v2m-3 3v4m2-4v4" />
                   </svg>
                 </button>

@@ -1206,3 +1206,36 @@ details.card[open] > summary { margin-bottom: 0.9rem; }
     animation: rise var(--dur-3) var(--ease-out) both;
 }
 [data-theme='dark'] .wallet-toast { background: #2A2A2E; }
+
+/* ==========================================================
+   QA FIXES
+   ========================================================== */
+
+/* An implicit grid column grows to its widest row, which pushed amounts and
+   buttons past the card edge. Pin the column so long names shorten instead. */
+.tx-list { grid-template-columns: minmax(0, 1fr); }
+.tx-left { flex: 1 1 auto; }
+
+/* Stacked category cards: each card is overlapped by the next one, so it needs
+   that much extra room at the bottom or its amount and cap meter are hidden. */
+.category-card:not(:last-child) { padding-bottom: calc(1.4rem + 1.8rem); }
+
+/* Two fields per row share the width evenly, and stack on very narrow phones. */
+form .row-between > .form-group { min-width: 0; }
+
+/* Row titles wrap: "Kavindu pays M…" hid who gets the money. */
+.tx-title { white-space: normal; overflow-wrap: anywhere; }
+
+/* The date and its calendar icon do not fit a half-width field with full padding. */
+input[type='date'] { padding-inline: 0.9rem 0.7rem !important; }
+
+/* Shopping list: the price form takes the whole row. */
+.need-row button.circular[aria-pressed='false'] { border: 2px solid var(--muted); }
+.need-row .tx-info { flex: 1 1 auto; }
+.need-row.is-editing > .tx-right { display: none; }
+.need-row.is-editing .form-group { margin-top: 0.6rem; }
+
+@media (max-width: 400px) {
+    form > .row-between:has(> .form-group) { flex-wrap: wrap; row-gap: 0; }
+    form > .row-between > .form-group { flex-basis: 8.75rem !important; }
+}

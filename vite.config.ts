@@ -21,6 +21,8 @@ export default defineConfig({
       manifest: {
         name: 'WallyPad',
         short_name: 'WallyPad',
+        description: 'Split bills, track a shared monthly budget and settle up with your housemates.',
+        lang: 'en',
         start_url: '/',
         display: 'standalone',
         theme_color: '#0B0B0C',

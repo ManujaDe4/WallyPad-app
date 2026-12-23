@@ -78,35 +78,94 @@ export function generateRoomCode(householdName: string): string {
   return `${prefix}-${suffix}`;
 }
 
-function mergeById<T extends { id: string }>(
+/** JSON with sorted keys and no undefined values, so equal data compares equal. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (typeof value === 'object' && value !== null) {
+    return `{${Object.entries(value)
+      .filter(([, entry]) => entry !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([key, entry]) => `${JSON.stringify(key)}:${canonical(entry)}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * The most recently changed of two versions. Every device must pick the same
+ * one, whichever side it is on, or two devices would overwrite each other
+ * forever. Equal or missing times therefore fall back to comparing content.
+ */
+function newest<T>(local: T, remote: T, changedAt: (value: T) => string | undefined): T {
+  const localTime = changedAt(local) ?? '';
+  const remoteTime = changedAt(remote) ?? '';
+  if (localTime !== remoteTime) return localTime > remoteTime ? local : remote;
+  return canonical(local) >= canonical(remote) ? local : remote;
+}
+
+function mergeById<T extends { id: string; updatedAt?: string }>(
   localItems: T[],
   remoteItems: T[],
   deleted: Set<string>,
 ): T[] {
   const items = new Map<string, T>();
   for (const item of remoteItems) items.set(item.id, item);
-  for (const item of localItems) items.set(item.id, item);
+  for (const item of localItems) {
+    const remoteItem = items.get(item.id);
+    items.set(
+      item.id,
+      remoteItem ? newest(item, remoteItem, (entry) => entry.updatedAt) : item,
+    );
+  }
   return [...items.values()].filter((item) => !deleted.has(item.id));
 }
 
-function mergeNeedsById(
-  localItems: NonNullable<Household['needsLedger']>,
-  remoteItems: NonNullable<Household['needsLedger']>,
-  deleted: Set<string>,
-): NonNullable<Household['needsLedger']> {
-  const items = new Map<string, NonNullable<Household['needsLedger']>[number]>();
-  for (const item of remoteItems) items.set(item.id, item);
-  for (const item of localItems) {
-    const remoteItem = items.get(item.id);
-    if (
-      !remoteItem ||
-      !remoteItem.updatedAt ||
-      (item.updatedAt && item.updatedAt >= remoteItem.updatedAt)
-    ) {
-      items.set(item.id, item);
-    }
-  }
-  return [...items.values()].filter((item) => !deleted.has(item.id));
+type SharedSettings = Pick<
+  Household,
+  'name' | 'monthlyBudgetCents' | 'categoryBudgetsCents' | 'settingsUpdatedAt'
+>;
+
+function sharedSettings(household: Household): SharedSettings {
+  return {
+    name: household.name,
+    monthlyBudgetCents: household.monthlyBudgetCents,
+    categoryBudgetsCents: household.categoryBudgetsCents,
+    settingsUpdatedAt: household.settingsUpdatedAt,
+  };
+}
+
+function laterThan(now: string, previous: string | undefined): string {
+  if (!previous || now > previous) return now;
+  // The other device's clock may be ahead: stay after the version we replace.
+  const time = Date.parse(previous);
+  return Number.isNaN(time) ? now : new Date(time + 1).toISOString();
+}
+
+/** Marks what changed between two versions, so newer edits win in a merge. */
+export function stampChanges(
+  previous: Household | null,
+  next: Household,
+  now: string = new Date().toISOString(),
+): Household {
+  if (!previous || previous.id !== next.id) return next;
+  const stamp = <T extends { id: string; updatedAt?: string }>(before: T[], after: T[]): T[] => {
+    const known = new Map(before.map((item) => [item.id, item]));
+    return after.map((item) => {
+      const old = known.get(item.id);
+      if (old === item || (old && canonical(old) === canonical(item))) return item;
+      return { ...item, updatedAt: laterThan(now, old?.updatedAt) };
+    });
+  };
+  const settingsChanged =
+    canonical(sharedSettings(previous)) !== canonical(sharedSettings(next));
+  return {
+    ...next,
+    members: stamp(previous.members, next.members),
+    expenses: stamp(previous.expenses, next.expenses),
+    ...(settingsChanged
+      ? { settingsUpdatedAt: laterThan(now, previous.settingsUpdatedAt) }
+      : {}),
+  };
 }
 
 export function mergeHouseholds(
@@ -120,14 +179,31 @@ export function mergeHouseholds(
     ...remoteDeletedIds,
   ])];
   const deleted = new Set(deletedIds);
+  const expenses = mergeById(local.expenses, remote.expenses, deleted);
+  const repayments = mergeById(local.repayments, remote.repayments, deleted);
+  // Someone removed on one device may have been given a bill on another. Keep
+  // them while a record still refers to them, or the balances stop adding up.
+  const referenced = new Set([
+    ...expenses.flatMap((expense) => [
+      expense.paidById,
+      ...expense.shares.map((share) => share.memberId),
+    ]),
+    ...repayments.flatMap((repayment) => [repayment.fromId, repayment.toId]),
+  ]);
+  const deletedMembers = new Set(deletedIds.filter((id) => !referenced.has(id)));
 
   return {
     ...remote,
     ...local,
-    members: mergeById(local.members, remote.members, deleted),
-    expenses: mergeById(local.expenses, remote.expenses, deleted),
-    repayments: mergeById(local.repayments, remote.repayments, deleted),
-    needsLedger: mergeNeedsById(
+    ...newest(
+      sharedSettings(local),
+      sharedSettings(remote),
+      (settings) => settings.settingsUpdatedAt,
+    ),
+    members: mergeById(local.members, remote.members, deletedMembers),
+    expenses,
+    repayments,
+    needsLedger: mergeById(
       local.needsLedger ?? [],
       remote.needsLedger ?? [],
       deleted,
@@ -136,6 +212,35 @@ export function mergeHouseholds(
     updatedAt: local.updatedAt >= remote.updatedAt ? local.updatedAt : remote.updatedAt,
     syncRoomCode: local.syncRoomCode ?? remote.syncRoomCode,
     syncPinHash: local.syncPinHash ?? remote.syncPinHash,
+  };
+}
+
+/** Whether two copies hold the same records, ignoring per-device details. */
+export function sameSharedContent(a: Household, b: Household): boolean {
+  const byId = <T extends { id: string }>(items: T[] = []) =>
+    [...items].sort((x, y) => (x.id < y.id ? -1 : 1));
+  const content = (household: Household) => canonical({
+    settings: sharedSettings(household),
+    members: byId(household.members),
+    expenses: byId(household.expenses),
+    repayments: byId(household.repayments),
+    needs: byId(household.needsLedger),
+    deletedIds: [...new Set(household.deletedIds ?? [])].sort(),
+  });
+  return content(a) === content(b);
+}
+
+/**
+ * Brings the room's copy into this device's copy. Another push is only needed
+ * when this device holds something the room does not: pushing on every update
+ * would make two devices answer each other endlessly.
+ */
+export function reconcileSync(latest: Household, room: Household): Household {
+  const merged = mergeHouseholds(latest, room, room.deletedIds ?? []);
+  return {
+    ...merged,
+    lastSyncedAt: room.lastSyncedAt ?? latest.lastSyncedAt,
+    pendingSync: Boolean(room.pendingSync) || !sameSharedContent(merged, room),
   };
 }
 
@@ -223,7 +328,7 @@ function householdFromResponse(data: unknown): Household {
   return assertHousehold(value);
 }
 
-async function fetchRoom(roomCode: string, pinHash: string): Promise<Household> {
+export async function fetchRoom(roomCode: string, pinHash: string): Promise<Household> {
   const { data, error } = await getSupabaseClient().rpc('fetch_room_with_pin', {
     p_room_code: roomCode,
     p_pin_hash: pinHash,
@@ -240,7 +345,8 @@ async function upsertRoom(
   const { error } = await getSupabaseClient().rpc('upsert_room_with_pin', {
     p_room_code: roomCode,
     p_pin_hash: pinHash,
-    p_household: household,
+    // The PIN hash proves who may enter, so it never travels with the data.
+    p_household: { ...household, syncPinHash: undefined },
     p_deleted_ids: household.deletedIds ?? [],
   });
   if (error) throwRpcError(error);
@@ -304,11 +410,13 @@ export async function pushOrMergeRoom(household: Household): Promise<Household> 
       lastSyncedAt: new Date().toISOString(),
       pendingSync: false,
     };
-    await upsertRoom(
-      household.syncRoomCode,
-      household.syncPinHash,
-      syncedHousehold,
-    );
+    if (!sameSharedContent(syncedHousehold, remote)) {
+      await upsertRoom(
+        household.syncRoomCode,
+        household.syncPinHash,
+        syncedHousehold,
+      );
+    }
     return syncedHousehold;
   } catch (error) {
     console.error('WallyPad cloud sync failed; changes remain pending.', error);

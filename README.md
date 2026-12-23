@@ -19,16 +19,15 @@ after it has been loaded.
 - **Cloudflare Pages demo:** [https://wallypad.pages.dev/]
   *(deployment URL placeholder)*
 
-Add current product screenshots at the paths below:
-
 ![WallyPad desktop overview screenshot](docs/screenshots/desktop.png)
 
 ![WallyPad mobile overview screenshot](docs/screenshots/mobile.png)
 
 ![WallyPad three-member demo fixture showing household balances and suggested repayments](docs/screenshots/demo-fixture.png)
 
-The demo fixture uses three housemates—Manuja, Nimal, and Kavindu—with shared
-expenses totaling LKR 5,100.00.
+The demo fixture (Settings, **Restore Demo Ledger**) uses three housemates,
+Manuja, Nimal and Kavindu, with shared expenses totaling LKR 5,100.00 against a
+LKR 25,000.00 monthly budget.
 
 ## Key Features
 
@@ -57,8 +56,6 @@ expenses totaling LKR 5,100.00.
   offline and retrying pending cloud changes when connectivity returns.
 - Cache the app shell and static assets with a Service Worker for offline
   reloads, and prompt users when an app update is ready.
-- Export and import JSON backups with schema, size, member-reference, date, and
-  amount validation, with optional AES-256-GCM password encryption.
 
 ## Tech Stack
 
@@ -130,36 +127,33 @@ room to keep a copy elsewhere.
 
 Set `VITE_SUPABASE_URL` and either `VITE_SUPABASE_PUBLISHABLE_KEY` (recommended
 for new projects) or `VITE_SUPABASE_ANON_KEY` in the local environment and in
-the Cloudflare Pages build environment to enable cloud rooms. The
-Supabase project must provide the `wallypad_rooms` table, the
-`fetch_room_with_pin` and `upsert_room_with_pin` RPCs, and Realtime publication
-for that table. The fetch RPC accepts `p_room_code` and `p_pin_hash`; the
-upsert RPC accepts `p_room_code`, `p_pin_hash`, `p_household`, and
-`p_deleted_ids`. The client also tries common legacy parameter names when
-PostgREST returns `PGRST202`. After changing an RPC signature in Supabase,
-refresh the schema cache with `NOTIFY pgrst, 'reload schema';` in the SQL
-editor. Cloudflare Pages variables are embedded at build time, so add
-them under the Pages build environment settings and trigger a new deployment
-after changing them. Without these settings, WallyPad stays in local-only
-mode.
+the Cloudflare Pages build environment to enable cloud rooms. Then run
+[`supabase/schema.sql`](supabase/schema.sql) once in the Supabase SQL editor. It
+creates the `wallypad_rooms` table, the `fetch_room_with_pin` and
+`upsert_room_with_pin` functions, and the Realtime publication. Cloudflare Pages
+variables are embedded at build time, so add them under the Pages build
+environment settings and trigger a new deployment after changing them. Without
+these settings, WallyPad stays in local-only mode.
 
 Each Space remains stored in IndexedDB and can be edited offline. When room
-sync is enabled, changes merge by record ID and deleted record IDs are shared
-as tombstones; pending changes are retried after reconnecting. Room access is
-based on a room code and a four-digit PIN, not user accounts. The PIN is
-SHA-256 hashed in the browser before it is sent to Supabase. Share invite links
-only with people you intend to give access to.
+sync is enabled, changes merge by record ID, the most recent edit of a record
+wins, and deleted record IDs are shared as tombstones; pending changes are
+retried after reconnecting. Room access is based on a room code and a four-digit
+PIN, not user accounts. The PIN is SHA-256 hashed in the browser before it is sent to Supabase. Share invite links
+only with people you intend to give access to: a four-digit PIN keeps honest
+people out, but it can be guessed by someone determined.
 
 ## Known V1 Limitations
 
 - Guest profiles and their Spaces stay on one browser on one device unless the
   optional Supabase room sync is enabled. There is no user login, account
   recovery or password protection between guest profiles on a shared device.
-- Moving a Space between devices or different site origins requires manually
-  exporting and importing its JSON backup when cloud room sync is not enabled.
-- Local browser storage is not encrypted. Exported JSON backups contain
-  personal expense data unless the optional encrypted-backup export is used;
-  keep both kinds somewhere private.
+- Without cloud room sync, a Space cannot be moved to another device or site
+  address. The PDF and CSV exports are for reading, and cannot be imported.
+  (`src/lib/backup.ts` and `src/lib/cryptoBackup.ts` hold tested JSON backup
+  code that no screen uses at the moment.)
+- Local browser storage and CSV exports are not encrypted; keep exports
+  somewhere private.
 
 ## Local Development & Testing Commands
 

@@ -22,7 +22,7 @@ type Props = {
   onUpdateHousehold: (next: Household) => Promise<boolean>;
   onLoadDemo: () => Promise<boolean>;
   onResetEmpty: () => Promise<boolean>;
-  onJoinHousehold: (household: Household) => Promise<boolean>;
+  onJoinHousehold: (household: Household) => Promise<void>;
   onSyncNow: () => Promise<boolean>;
   isSaving: boolean;
 };
@@ -81,6 +81,9 @@ export default function HouseholdSettings({
   const [budgetInputs, setBudgetInputs] = useState<Record<string, string>>(
     () => getBudgetInputs(household),
   );
+  const [lastMonthlyBudget, setLastMonthlyBudget] = useState(household.monthlyBudgetCents);
+  const [lastBudgets, setLastBudgets] = useState(() => JSON.stringify(getBudgetInputs(household)));
+  const [budgetSavedMsg, setBudgetSavedMsg] = useState('');
   const [roomMode, setRoomMode] = useState<'create' | 'join'>('create');
   const [roomPin, setRoomPin] = useState('');
   const [roomCodeInput, setRoomCodeInput] = useState('');
@@ -103,6 +106,20 @@ export default function HouseholdSettings({
       setIsDeletingProfile(false);
     }
   };
+
+  // Follow budget changes made elsewhere (a housemate, a reset or the demo), so
+  // saving this form never puts an old amount back.
+  if (lastMonthlyBudget !== household.monthlyBudgetCents) {
+    setLastMonthlyBudget(household.monthlyBudgetCents);
+    setMonthlyBudgetInput(household.monthlyBudgetCents === undefined
+      ? ''
+      : centsToInputString(household.monthlyBudgetCents));
+  }
+  const savedBudgets = JSON.stringify(getBudgetInputs(household));
+  if (lastBudgets !== savedBudgets) {
+    setLastBudgets(savedBudgets);
+    setBudgetInputs(getBudgetInputs(household));
+  }
 
   if (lastHouseholdName !== household.name) {
     setLastHouseholdName(household.name);
@@ -284,9 +301,7 @@ export default function HouseholdSettings({
     setCloudBusy(true);
     try {
       const joined = await joinRoomSync(roomCodeInput, roomPin);
-      if (await onJoinHousehold(joined)) {
-        setCloudMessage('Shared household saved as a new Space.');
-      }
+      await onJoinHousehold(joined);
     } catch (error) {
       setCloudError(error instanceof Error ? error.message : 'Could not join this room.');
     } finally {
@@ -337,15 +352,11 @@ export default function HouseholdSettings({
         : await onLoadDemo();
     if (saved) {
       setPendingReplacement(null);
-      setBudgetInputs(getBudgetInputs({
-        ...household,
-        categoryBudgetsCents: undefined,
-      }));
-      setMonthlyBudgetInput('');
     }
   };
 
   const saveBudgets = async () => {
+    setBudgetSavedMsg('');
     const budgets: Record<string, number> = {};
     for (const category of BUDGET_CATEGORIES) {
       const rawValue = budgetInputs[category]?.trim();
@@ -358,11 +369,12 @@ export default function HouseholdSettings({
       if (parsed.cents > 0) budgets[category] = parsed.cents;
     }
     setBudgetError('');
-    await onUpdateHousehold({
+    const saved = await onUpdateHousehold({
       ...household,
       categoryBudgetsCents: budgets,
       updatedAt: new Date().toISOString().slice(0, 10),
     });
+    if (saved) setBudgetSavedMsg('Category budgets saved.');
   };
 
   return (
@@ -611,6 +623,7 @@ export default function HouseholdSettings({
 
       <section className="card">
         <h2>Add Housemate</h2>
+        <p className="tx-sub">Everyone you split bills with. They don’t need the app themselves.</p>
         <form onSubmit={handleAddMember} noValidate>
           <div className="form-group">
             <label htmlFor="new-member-name">Member Name</label>
@@ -709,7 +722,7 @@ export default function HouseholdSettings({
                         <p className="tx-title">{member.name}</p>
                         <div className="tx-sub">
                           {referenced
-                            ? 'Active in ledger'
+                            ? 'Has bills or repayments, so can’t be deleted'
                             : 'No linked records'}
                         </div>
                       </div>
@@ -758,10 +771,14 @@ export default function HouseholdSettings({
                 inputMode="decimal"
                 placeholder="No limit"
                 value={budgetInputs[category] ?? ''}
-                onChange={(event) => setBudgetInputs((previous) => ({
-                  ...previous,
-                  [category]: event.target.value,
-                }))}
+                onChange={(event) => {
+                  setBudgetInputs((previous) => ({
+                    ...previous,
+                    [category]: event.target.value,
+                  }));
+                  setBudgetError('');
+                  setBudgetSavedMsg('');
+                }}
               />
             </div>
           ))}
@@ -774,10 +791,12 @@ export default function HouseholdSettings({
             {budgetError}
           </p>
         )}
+        {budgetSavedMsg && <p className="amount-pos" role="status">{budgetSavedMsg}</p>}
       </section>
 
       <section className="card">
         <h2>Export Reports</h2>
+        <p className="tx-sub">A printable summary, or every bill and repayment as a spreadsheet.</p>
         <div className="export-actions">
           <button type="button" className="ghost" onClick={() => {
             setReportError('');
@@ -801,6 +820,9 @@ export default function HouseholdSettings({
       {isAdmin && (
         <section className="card">
           <h2>Demo &amp; Reset Presets</h2>
+          <p className="tx-sub">
+            Try WallyPad with a sample flat, or clear this Space and start again with just you in it.
+          </p>
             <div className="export-actions">
             <button
               type="button"
